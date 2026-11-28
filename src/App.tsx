@@ -8,6 +8,8 @@ import { useTheme } from './hooks/useTheme';
 import { useWakeLock } from './hooks/useWakeLock';
 import { useI18n } from './i18n/I18nContext';
 import { useGameSession } from './net/gameSession';
+import { normalizeRoomCode } from './net/protocol';
+import { isValidHexPubkey } from './net/roomCrypto';
 import { GameScreen } from './screens/GameScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { LobbyScreen } from './screens/LobbyScreen';
@@ -36,14 +38,26 @@ export const App: React.FC = () => {
 
   const initialJoinCode = useMemo(() => {
     if (typeof window === 'undefined') return '';
-    return (new URLSearchParams(window.location.search).get('join') ?? '').toUpperCase();
+    return normalizeRoomCode(new URLSearchParams(window.location.search).get('join') ?? '');
+  }, []);
+
+  const initialHostPubkey = useMemo(() => {
+    if (typeof window === 'undefined') return undefined;
+    const rawHash = window.location.hash.replace(/^#/, '');
+    if (!rawHash) return undefined;
+    const hashParams = new URLSearchParams(rawHash);
+    const candidate = hashParams.get('h');
+    return isValidHexPubkey(candidate) ? candidate : undefined;
   }, []);
 
   useEffect(() => {
     if (initialJoinCode) {
-      logger.info('APP', 'Detected ?join= query parameter on load', { initialJoinCode });
+      logger.info('APP', 'Detected ?join= query parameter on load', {
+        initialJoinCode,
+        hasPinnedHostPubkey: Boolean(initialHostPubkey),
+      });
     }
-  }, [initialJoinCode]);
+  }, [initialJoinCode, initialHostPubkey]);
 
   const currentScreen = !session.view
     ? standaloneAid
@@ -162,7 +176,13 @@ export const App: React.FC = () => {
               savedSession={session.savedSession}
               initialJoinCode={initialJoinCode}
               onHost={(name, mode) => session.hostRoom(name, mode)}
-              onJoin={(code, name) => session.joinRoom(code, name)}
+              onJoin={(code, name) => {
+                const pinnedHost =
+                  initialHostPubkey && normalizeRoomCode(code) === initialJoinCode
+                    ? initialHostPubkey
+                    : undefined;
+                session.joinRoom(code, name, undefined, pinnedHost);
+              }}
               onResume={session.resumeSavedSession}
               onDiscardSaved={session.discardSavedSession}
               onOpenAid={() => setStandaloneAid(true)}
@@ -175,6 +195,7 @@ export const App: React.FC = () => {
         <main className="main-content no-nav">
           <LobbyScreen
             view={session.view}
+            hostPubkey={session.hostPubkey}
             transportMode={session.transportMode}
             connectionState={session.connectionState}
             error={session.error}

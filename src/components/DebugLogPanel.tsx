@@ -132,9 +132,9 @@ export const DebugLogPanel: React.FC<DebugLogPanelProps> = ({ open, onClose }) =
           <span>
             <strong>{t('debugCtxRoom')}:</strong> {ctx.roomCode ?? '—'}
           </span>
-          {ctx.peerId && (
+          {ctx.relaysSummary && (
             <span style={{ gridColumn: '1 / -1', wordBreak: 'break-all' }}>
-              <strong>Peer ID:</strong> {ctx.peerId}
+              <strong>Relays:</strong> {ctx.relaysSummary}
             </span>
           )}
           {ctx.error && (

@@ -1,12 +1,15 @@
 import { logger } from '../debug/logger';
 import {
   generatePlayerId,
+  normalizeRoomCode,
   type ClientToHostMessage,
   type HostToClientMessage,
 } from './protocol';
 import type {
+  ClientConnectOptions,
   ClientTransport,
   ClientTransportCallbacks,
+  HostStartOptions,
   HostTransport,
   HostTransportCallbacks,
 } from './transport';
@@ -18,7 +21,7 @@ type WireEnvelope =
   | { dir: 'h2c_broadcast'; msg: HostToClientMessage };
 
 function channelName(roomCode: string): string {
-  return `ftk-local-room-${roomCode.trim().toUpperCase()}`;
+  return `ftk-local-room-${normalizeRoomCode(roomCode)}`;
 }
 
 /**
@@ -30,8 +33,8 @@ export class LocalHostTransport implements HostTransport {
   private channel: BroadcastChannel | null = null;
   private currentChannelName = '';
 
-  start(roomCode: string, callbacks: HostTransportCallbacks): void {
-    const code = roomCode.trim().toUpperCase();
+  start(roomCode: string, callbacks: HostTransportCallbacks, _options?: HostStartOptions): void {
+    const code = normalizeRoomCode(roomCode);
     this.currentChannelName = channelName(code);
     logger.info('LOCAL_NET', 'Starting LocalHostTransport', {
       roomCode: code,
@@ -63,12 +66,31 @@ export class LocalHostTransport implements HostTransport {
     this.channel?.postMessage({ dir: 'h2c', to: peerKey, msg } satisfies WireEnvelope);
   }
 
+  broadcastAwake(stateVersion: number): void {
+    this.channel?.postMessage({
+      dir: 'h2c_broadcast',
+      msg: { type: 'HOST_AWAKE', stateVersion },
+    } satisfies WireEnvelope);
+  }
+
   broadcastClose(): void {
     logger.info('LOCAL_NET', 'Host broadcasting ROOM_CLOSED', { channel: this.currentChannelName });
     this.channel?.postMessage({
       dir: 'h2c_broadcast',
       msg: { type: 'ROOM_CLOSED' },
     } satisfies WireEnvelope);
+  }
+
+  forgetPeer(_peerKey: string): void {
+    // No per-peer transport cache in BroadcastChannel mode
+  }
+
+  onAppResume(): void {
+    // BroadcastChannel stays alive locally
+  }
+
+  getHostPubkey(): string | null {
+    return null;
   }
 
   destroy(): void {
@@ -85,7 +107,11 @@ export class LocalClientTransport implements ClientTransport {
   private callbacks: ClientTransportCallbacks | null = null;
   private currentChannelName = '';
 
-  connect(roomCode: string, callbacks: ClientTransportCallbacks): void {
+  connect(
+    roomCode: string,
+    callbacks: ClientTransportCallbacks,
+    _options?: ClientConnectOptions
+  ): void {
     this.callbacks = callbacks;
     this.currentChannelName = channelName(roomCode);
     logger.info('LOCAL_NET', 'Connecting LocalClientTransport', {
@@ -127,6 +153,10 @@ export class LocalClientTransport implements ClientTransport {
   reconnect(): void {
     logger.info('LOCAL_NET', 'LocalClientTransport reconnect()', { clientKey: this.clientKey });
     this.callbacks?.onStateChange('connected');
+  }
+
+  onAppResume(): void {
+    // BroadcastChannel stays alive locally
   }
 
   destroy(): void {

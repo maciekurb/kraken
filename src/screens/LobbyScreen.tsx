@@ -11,6 +11,7 @@ import type { ConnectionState, TransportMode } from '../net/protocol';
 
 interface LobbyScreenProps {
   view: PlayerView;
+  hostPubkey: string | null;
   transportMode: TransportMode;
   connectionState: ConnectionState;
   error: string | null;
@@ -21,6 +22,7 @@ interface LobbyScreenProps {
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   view,
+  hostPubkey,
   transportMode,
   connectionState,
   error,
@@ -42,11 +44,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     url.searchParams.set('join', view.roomCode);
     if (transportMode === 'local') {
       url.searchParams.set('transport', 'local');
+      url.hash = '';
     } else {
       url.searchParams.delete('transport');
+      url.hash = hostPubkey ? `h=${hostPubkey}` : '';
     }
     return url.toString();
-  }, [transportMode, view.roomCode]);
+  }, [hostPubkey, transportMode, view.roomCode]);
 
   useEffect(() => {
     let active = true;

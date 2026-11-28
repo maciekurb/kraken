@@ -5,13 +5,11 @@ export type LogScope =
   | 'UI'
   | 'SESSION'
   | 'STORAGE'
-  | 'PEER_HOST'
-  | 'PEER_CLIENT'
-  | 'WSS_RELAY'
-  | 'HYBRID_NET'
+  | 'NOSTR_POOL'
+  | 'NOSTR_HOST'
+  | 'NOSTR_CLIENT'
   | 'LOCAL_NET'
   | 'ENGINE'
-  | 'PEERJS'
   | 'WAKELOCK'
   | 'I18N'
   | 'GLOBAL';
@@ -32,7 +30,7 @@ export interface DiagnosticContext {
   roomCode?: string | null;
   playerId?: string | null;
   playerName?: string | null;
-  peerId?: string | null;
+  relaysSummary?: string | null;
   connectionState?: string;
   phase?: string | null;
   playerCount?: number;
@@ -45,7 +43,7 @@ const MAX_ENTRIES = 1200;
 const STORAGE_KEY = 'ftk_debug_logs_v1';
 const MAX_PERSISTED_ENTRIES = 250;
 
-// Never leak hidden tabletop roles/factions into exported debug logs
+// Never leak hidden tabletop roles/factions or cryptographic secret keys into exported debug logs
 const REDACTED_KEYS = new Set([
   'currentFaction',
   'originalFaction',
@@ -62,6 +60,9 @@ const REDACTED_KEYS = new Set([
   'myCabinSearches',
   'cabinSearchHistory',
   'knownConvertedIds',
+  'secretKey',
+  'secretKeyHex',
+  'hostSecretKey',
 ]);
 
 const startTime = Date.now();
@@ -290,7 +291,6 @@ export function collectEnvironmentSnapshot(): Record<string, unknown> {
   };
   return {
     tabSessionId,
-    url: window.location.href,
     origin: window.location.origin,
     protocol: window.location.protocol,
     isSecureContext: window.isSecureContext,
@@ -299,7 +299,8 @@ export function collectEnvironmentSnapshot(): Record<string, unknown> {
     userAgent: navigator.userAgent,
     language: navigator.language,
     viewport: `${window.innerWidth}x${window.innerHeight}`,
-    hasRTCPeerConnection: typeof RTCPeerConnection !== 'undefined',
+    hasWebSocket: typeof WebSocket !== 'undefined',
+    hasSubtleCrypto: typeof crypto !== 'undefined' && Boolean(crypto.subtle),
     hasBroadcastChannel: typeof BroadcastChannel !== 'undefined',
     hasCryptoRandomUUID: typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function',
     hasServiceWorker: 'serviceWorker' in navigator,
@@ -389,31 +390,18 @@ export function initGlobalLogCapture(): void {
 
   restorePersistedLogs();
 
-  // Capture PeerJS internal debug logs & external console warnings/errors
-  console.log = (...args: unknown[]) => {
-    rawConsole.log(...args);
-    const first = args[0];
-    if (typeof first === 'string' && first.startsWith('PeerJS:')) {
-      log('DEBUG', 'PEERJS', formatConsoleArgs(args), undefined, { skipConsole: true });
-    }
-  };
-
   console.warn = (...args: unknown[]) => {
     rawConsole.warn(...args);
     const first = args[0];
     if (typeof first === 'string' && first.startsWith('[FTK ')) return;
-    const scope: LogScope =
-      typeof first === 'string' && first.startsWith('PeerJS:') ? 'PEERJS' : 'GLOBAL';
-    log('WARN', scope, formatConsoleArgs(args), undefined, { skipConsole: true });
+    log('WARN', 'GLOBAL', formatConsoleArgs(args), undefined, { skipConsole: true });
   };
 
   console.error = (...args: unknown[]) => {
     rawConsole.error(...args);
     const first = args[0];
     if (typeof first === 'string' && first.startsWith('[FTK ')) return;
-    const scope: LogScope =
-      typeof first === 'string' && first.startsWith('PeerJS:') ? 'PEERJS' : 'GLOBAL';
-    log('ERROR', scope, formatConsoleArgs(args), undefined, { skipConsole: true });
+    log('ERROR', 'GLOBAL', formatConsoleArgs(args), undefined, { skipConsole: true });
   };
 
   window.addEventListener('error', (event) => {

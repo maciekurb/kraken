@@ -57,7 +57,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           ? t('errGameInProgress')
           : error === 'room_closed'
             ? t('errRoomClosed')
-            : `${t('errGeneric')} (${error})`
+            : error === 'removed_by_host'
+              ? t('errRemovedByHost')
+              : `${t('errGeneric')} (${error})`
     : null;
 
   const handleSubmit = (e: React.FormEvent) => {

@@ -42,18 +42,21 @@ import type {
   VoyageMode,
   WinningFaction,
 } from '../engine/types';
-import { HybridClientTransport, HybridHostTransport } from './hybridTransport';
 import { LocalClientTransport, LocalHostTransport } from './localTransport';
+import { NostrClientTransport, NostrHostTransport } from './nostrTransport';
 import {
-  generatePlayerId,
+  generateActionId,
   generateRoomCode,
+  normalizeRoomCode,
   type ClientAction,
   type ConnectionState,
   type TransportMode,
 } from './protocol';
 import {
+  clearRoomIdentity,
   clearSession,
   detectTransportMode,
+  getOrCreateRoomIdentity,
   loadHostState,
   loadSession,
   saveHostState,
@@ -61,6 +64,8 @@ import {
   type SavedSession,
 } from './sessionStore';
 import type { ClientTransport, HostTransport } from './transport';
+
+const MAX_PROCESSED_ACTION_IDS = 64;
 
 export interface HostActions {
   setVoyageMode: (mode: VoyageMode) => void;
@@ -100,13 +105,19 @@ export interface PlayerActions {
 
 export interface GameSession {
   view: PlayerView | null;
+  hostPubkey: string | null;
   connectionState: ConnectionState;
   error: string | null;
   transportMode: TransportMode;
   savedSession: SavedSession | null;
   clearError: () => void;
   hostRoom: (hostName: string, voyageMode?: VoyageMode, customRoomCode?: string) => void;
-  joinRoom: (roomCode: string, playerName: string, existingPlayerId?: string) => void;
+  joinRoom: (
+    roomCode: string,
+    playerName: string,
+    existingPlayerId?: string,
+    expectedHostPubkey?: string
+  ) => void;
   resumeSavedSession: () => void;
   discardSavedSession: () => void;
   leaveRoom: () => void;
@@ -121,7 +132,10 @@ function applyClientAction(
 ): HostGameState {
   const actor = state.players.find((p) => p.id === actorId);
   if (!actor) {
-    logger.warn('ENGINE', 'applyClientAction ignored: unknown actor', { actorId, actionType: action.type });
+    logger.warn('ENGINE', 'applyClientAction ignored: unknown actor', {
+      actorId,
+      actionType: action.type,
+    });
     return state;
   }
 
@@ -189,6 +203,7 @@ function applyClientAction(
 export function useGameSession(): GameSession {
   const transportMode = useMemo(() => detectTransportMode(), []);
   const [view, setView] = useState<PlayerView | null>(null);
+  const [hostPubkey, setHostPubkey] = useState<string | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected');
   const [error, setError] = useState<string | null>(null);
   const [savedSession, setSavedSession] = useState<SavedSession | null>(() =>
@@ -200,19 +215,27 @@ export function useGameSession(): GameSession {
   const hostStateRef = useRef<HostGameState | null>(null);
   const hostPlayerIdRef = useRef<string | null>(null);
   const hostTransportRef = useRef<HostTransport | null>(null);
+  const hostStateVersionRef = useRef<number>(1);
   const peerKeyToPlayerIdRef = useRef<Map<string, string>>(new Map());
   const playerIdToPeerKeyRef = useRef<Map<string, string>>(new Map());
+  const processedActionIdsRef = useRef<Set<string>>(new Set());
+  const processedActionOrderRef = useRef<string[]>([]);
 
   const clientTransportRef = useRef<ClientTransport | null>(null);
   const clientPlayerIdRef = useRef<string | null>(null);
   const clientNameRef = useRef<string>('');
+  const clientRoomCodeRef = useRef<string>('');
+  const clientJoinedRef = useRef<boolean>(false);
+  const clientStateVersionRef = useRef<number>(0);
+
+  const hiddenAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     updateDiagnosticContext({
       transportMode,
       connectionState,
       error,
-      roomCode: view?.roomCode ?? null,
+      roomCode: view?.roomCode ?? (clientRoomCodeRef.current || null),
       phase: view?.phase ?? null,
       playerCount: view?.players.length ?? 0,
       playerId: view?.me.id ?? clientPlayerIdRef.current ?? hostPlayerIdRef.current ?? null,
@@ -237,9 +260,17 @@ export function useGameSession(): GameSession {
     }
     peerKeyToPlayerIdRef.current.clear();
     playerIdToPeerKeyRef.current.clear();
+    processedActionIdsRef.current.clear();
+    processedActionOrderRef.current = [];
     hostStateRef.current = null;
     hostPlayerIdRef.current = null;
+    hostStateVersionRef.current = 1;
     clientPlayerIdRef.current = null;
+    clientRoomCodeRef.current = '';
+    clientJoinedRef.current = false;
+    clientStateVersionRef.current = 0;
+    setHostPubkey(null);
+    updateDiagnosticContext({ relaysSummary: null });
   }, []);
 
   useEffect(() => {
@@ -248,25 +279,59 @@ export function useGameSession(): GameSession {
     };
   }, [cleanupTransports]);
 
-  // Auto-reconnect peer when returning from phone lock screen
+  // Unified iOS Safari / mobile lifecycle handler for BOTH Host and Client.
+  // Immediately puts relay pool into VERIFYING mode (queuing outgoing replies instead of writing
+  // into dying code-1006 sockets), probes liveness via EOSE, and replaces dead sockets.
   useEffect(() => {
+    const triggerResume = (source: string) => {
+      if (hostTransportRef.current) {
+        logger.info('SESSION', `Host resumed (${source}) — verifying relay pool`);
+        hostTransportRef.current.onAppResume?.();
+      } else if (clientTransportRef.current) {
+        logger.info('SESSION', `Client resumed (${source}) — verifying relay pool`);
+        clientTransportRef.current.onAppResume?.();
+      }
+    };
+
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && clientTransportRef.current) {
-        if (connectionState === 'reconnecting' || connectionState === 'error') {
-          logger.info('SESSION', 'Tab visible again with degraded connection — triggering client reconnect', {
-            connectionState,
-          });
-          clientTransportRef.current.reconnect();
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+        return;
+      }
+      if (document.visibilityState === 'visible') {
+        const awayMs = hiddenAtRef.current ? Date.now() - hiddenAtRef.current : 0;
+        hiddenAtRef.current = null;
+        if (hostTransportRef.current || clientTransportRef.current) {
+          triggerResume(`visibility:${awayMs}ms`);
         }
       }
     };
+
+    const onPageShow = (ev: PageTransitionEvent) => {
+      if (ev.persisted) {
+        triggerResume('pageshow:persisted');
+      }
+    };
+
+    const onOnline = () => {
+      triggerResume('network:online');
+    };
+
     document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-  }, [connectionState]);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('online', onOnline);
+    };
+  }, []);
 
   const broadcastStateFromHost = useCallback(
-    (nextState: HostGameState) => {
+    (nextState: HostGameState, options?: { skipPeerKey?: string }): number => {
       hostStateRef.current = nextState;
+      hostStateVersionRef.current += 1;
+      const stateVersion = hostStateVersionRef.current;
       saveHostState(transportMode, nextState);
 
       const hostId = hostPlayerIdRef.current;
@@ -275,11 +340,22 @@ export function useGameSession(): GameSession {
       }
 
       const transport = hostTransportRef.current;
-      if (!transport) return;
+      if (!transport) return stateVersion;
+
+      // Defensively prune any stale peer mappings for players no longer in state.players
+      const activePlayerIds = new Set(nextState.players.map((p) => p.id));
+      for (const [playerId, peerKey] of [...playerIdToPeerKeyRef.current.entries()]) {
+        if (!activePlayerIds.has(playerId)) {
+          playerIdToPeerKeyRef.current.delete(playerId);
+          peerKeyToPlayerIdRef.current.delete(peerKey);
+          transport.forgetPeer?.(peerKey);
+        }
+      }
 
       const peerEntries = [...playerIdToPeerKeyRef.current.entries()];
       logger.debug('SESSION', 'Host broadcasting STATE_SYNC', {
         roomCode: nextState.roomCode,
+        stateVersion,
         phase: nextState.phase,
         activePhase: nextState.activePhase?.type ?? null,
         activeStep: nextState.activePhase?.step ?? null,
@@ -288,13 +364,15 @@ export function useGameSession(): GameSession {
       });
 
       for (const [playerId, peerKey] of peerEntries) {
-        if (nextState.players.some((p) => p.id === playerId)) {
-          transport.sendToPeer(peerKey, {
-            type: 'STATE_SYNC',
-            view: projectPlayerView(nextState, playerId),
-          });
-        }
+        if (options?.skipPeerKey && peerKey === options.skipPeerKey) continue;
+        transport.sendToPeer(peerKey, {
+          type: 'STATE_SYNC',
+          stateVersion,
+          view: projectPlayerView(nextState, playerId),
+        });
       }
+
+      return stateVersion;
     },
     [transportMode]
   );
@@ -327,207 +405,317 @@ export function useGameSession(): GameSession {
   );
 
   const startHostWithState = useCallback(
-    (initialState: HostGameState, hostId: string) => {
+    (initialState: HostGameState, hostId: string, savedSecretKeyHex?: string) => {
       cleanupTransports();
       setError(null);
       setConnectionState('connecting');
 
+      const identity = getOrCreateRoomIdentity(
+        transportMode,
+        initialState.roomCode,
+        hostId,
+        savedSecretKeyHex
+      );
+
       logger.info('SESSION', 'Starting host session', {
         roomCode: initialState.roomCode,
-        hostId,
+        hostId: identity.playerId,
         playerCount: initialState.players.length,
         phase: initialState.phase,
         voyageMode: initialState.voyageMode,
         transportMode,
       });
 
-      hostPlayerIdRef.current = hostId;
+      hostPlayerIdRef.current = identity.playerId;
       hostStateRef.current = initialState;
+      hostStateVersionRef.current = 1;
 
-      const hostPlayer = initialState.players.find((p) => p.id === hostId);
+      const hostPlayer = initialState.players.find((p) => p.id === identity.playerId);
       const session: SavedSession = {
         role: 'host',
         roomCode: initialState.roomCode,
-        playerId: hostId,
+        playerId: identity.playerId,
         playerName: hostPlayer?.name ?? 'Captain',
         transportMode,
+        secretKeyHex: identity.secretKeyHex,
       };
       saveSession(session);
       setSavedSession(session);
       saveHostState(transportMode, initialState);
-      setView(projectPlayerView(initialState, hostId));
+      setView(projectPlayerView(initialState, identity.playerId));
       updateDiagnosticContext({
         role: 'host',
         roomCode: initialState.roomCode,
-        playerId: hostId,
+        playerId: identity.playerId,
         playerName: session.playerName,
       });
 
       const transport: HostTransport =
-        transportMode === 'local' ? new LocalHostTransport() : new HybridHostTransport();
+        transportMode === 'local' ? new LocalHostTransport() : new NostrHostTransport();
       hostTransportRef.current = transport;
 
-      transport.start(initialState.roomCode, {
-        onReady: (readyRoomCode) => {
-          logger.info('SESSION', 'Host transport ready & accepting joins', {
-            roomCode: readyRoomCode,
-            transportMode,
-          });
-          setConnectionState('connected');
-        },
-        onMessage: (peerKey, msg) => {
-          if (msg.type === 'PING') {
-            transport.sendToPeer(peerKey, { type: 'PONG', ts: msg.ts });
-            return;
-          }
-
-          if (msg.type === 'JOIN') {
-            const current = hostStateRef.current;
-            if (!current) {
-              logger.warn('SESSION', 'Host received JOIN but hostStateRef is null', { peerKey });
+      transport.start(
+        initialState.roomCode,
+        {
+          onReady: (readyRoomCode, pubkey) => {
+            logger.info('SESSION', 'Host transport ready & accepting joins', {
+              roomCode: readyRoomCode,
+              transportMode,
+              hasHostPubkey: Boolean(pubkey),
+            });
+            setHostPubkey(pubkey ?? null);
+            setConnectionState('connected');
+            // Notify any already-waiting or sleeping clients that Host is live
+            transport.broadcastAwake?.(hostStateVersionRef.current);
+          },
+          onMessage: (peerKey, msg) => {
+            if (msg.type === 'HEARTBEAT') {
+              const authenticatedPlayerId = peerKeyToPlayerIdRef.current.get(peerKey);
+              if (authenticatedPlayerId && authenticatedPlayerId === msg.playerId) {
+                const current = hostStateRef.current;
+                const player = current?.players.find((p) => p.id === authenticatedPlayerId);
+                if (player && !player.connected) {
+                  mutateHostState(
+                    (curr) => setPlayerConnected(curr, authenticatedPlayerId, true),
+                    'heartbeatReconnect'
+                  );
+                }
+              }
               return;
             }
-            logger.info('SESSION', 'Host processing JOIN request', {
-              peerKey,
-              playerId: msg.playerId,
-              name: msg.name,
-              currentPhase: current.phase,
-              currentPlayerCount: current.players.length,
-            });
-            const res = addOrReconnectPlayer(current, msg.playerId, msg.name);
-            if (!res.accepted) {
-              logger.warn('SESSION', 'Host REJECTED JOIN request', {
-                peerKey,
-                playerId: msg.playerId,
-                name: msg.name,
-                reason: res.reason ?? 'join_rejected',
+
+            if (msg.type === 'RESYNC_REQ') {
+              const current = hostStateRef.current;
+              if (!current) return;
+
+              let authenticatedPlayerId = peerKeyToPlayerIdRef.current.get(peerKey);
+              // Allow seamless recovery if Host reloaded from localStorage (peerKey map cleared)
+              if (!authenticatedPlayerId) {
+                const existing = current.players.find((p) => p.id === msg.playerId);
+                const boundPeer = playerIdToPeerKeyRef.current.get(msg.playerId);
+                if (existing && !existing.isHost && (!boundPeer || boundPeer === peerKey)) {
+                  authenticatedPlayerId = existing.id;
+                  peerKeyToPlayerIdRef.current.set(peerKey, existing.id);
+                  playerIdToPeerKeyRef.current.set(existing.id, peerKey);
+                  if (!existing.connected) {
+                    const updated = setPlayerConnected(current, existing.id, true);
+                    broadcastStateFromHost(updated);
+                    return;
+                  }
+                }
+              }
+
+              if (!authenticatedPlayerId || authenticatedPlayerId !== msg.playerId) {
+                logger.warn('SESSION', 'Host ignored unauthenticated RESYNC_REQ', {
+                  peerKeyPrefix: peerKey.slice(0, 12),
+                  claimedPlayerId: msg.playerId,
+                });
+                return;
+              }
+
+              const currentState = hostStateRef.current;
+              if (!currentState) return;
+              logger.debug('SESSION', 'Host answering RESYNC_REQ with current STATE_SYNC', {
+                playerId: authenticatedPlayerId,
+                clientVersion: msg.lastStateVersion,
+                hostVersion: hostStateVersionRef.current,
               });
               transport.sendToPeer(peerKey, {
-                type: 'JOIN_REJECTED',
-                reason: res.reason ?? 'join_rejected',
+                type: 'STATE_SYNC',
+                stateVersion: hostStateVersionRef.current,
+                view: projectPlayerView(currentState, authenticatedPlayerId),
               });
               return;
             }
 
-            // Map peerKey <-> playerId
-            const oldPeerKey = playerIdToPeerKeyRef.current.get(msg.playerId);
-            if (oldPeerKey && oldPeerKey !== peerKey) {
-              logger.info('SESSION', 'Replacing old peerKey mapping for reconnecting player', {
+            if (msg.type === 'JOIN') {
+              const current = hostStateRef.current;
+              if (!current) {
+                logger.warn('SESSION', 'Host received JOIN but hostStateRef is null');
+                return;
+              }
+              logger.info('SESSION', 'Host processing JOIN request', {
+                peerKeyPrefix: peerKey.slice(0, 12),
                 playerId: msg.playerId,
-                oldPeerKey,
-                newPeerKey: peerKey,
+                name: msg.name,
+                currentPhase: current.phase,
+                currentPlayerCount: current.players.length,
               });
-              peerKeyToPlayerIdRef.current.delete(oldPeerKey);
-            }
-            peerKeyToPlayerIdRef.current.set(peerKey, msg.playerId);
-            playerIdToPeerKeyRef.current.set(msg.playerId, peerKey);
 
-            hostStateRef.current = res.state;
-            saveHostState(transportMode, res.state);
+              const existingBefore = current.players.find((p) => p.id === msg.playerId);
+              const res = addOrReconnectPlayer(current, msg.playerId, msg.name);
+              if (!res.accepted) {
+                logger.warn('SESSION', 'Host REJECTED JOIN request', {
+                  peerKeyPrefix: peerKey.slice(0, 12),
+                  playerId: msg.playerId,
+                  name: msg.name,
+                  reason: res.reason ?? 'join_rejected',
+                });
+                transport.sendToPeer(peerKey, {
+                  type: 'JOIN_REJECTED',
+                  reason: res.reason ?? 'join_rejected',
+                });
+                return;
+              }
 
-            logger.info('SESSION', 'Host ACCEPTED JOIN request — sending JOIN_ACCEPTED & syncing all peers', {
-              peerKey,
-              playerId: msg.playerId,
-              newPlayerCount: res.state.players.length,
-            });
+              // Map peerKey <-> playerId cleanly (forgetting stale peerKey if player changed key)
+              const oldPeerKey = playerIdToPeerKeyRef.current.get(msg.playerId);
+              if (oldPeerKey && oldPeerKey !== peerKey) {
+                logger.info('SESSION', 'Replacing old peerKey mapping for reconnecting player', {
+                  playerId: msg.playerId,
+                  oldPeerKeyPrefix: oldPeerKey.slice(0, 12),
+                  newPeerKeyPrefix: peerKey.slice(0, 12),
+                });
+                peerKeyToPlayerIdRef.current.delete(oldPeerKey);
+                transport.forgetPeer?.(oldPeerKey);
+              }
+              peerKeyToPlayerIdRef.current.set(peerKey, msg.playerId);
+              playerIdToPeerKeyRef.current.set(msg.playerId, peerKey);
 
-            // Send immediate JOIN_ACCEPTED to joining peer
-            transport.sendToPeer(peerKey, {
-              type: 'JOIN_ACCEPTED',
-              playerId: msg.playerId,
-              view: projectPlayerView(res.state, msg.playerId),
-            });
+              const rosterChanged =
+                !existingBefore ||
+                !existingBefore.connected ||
+                existingBefore.name !==
+                  res.state.players.find((p) => p.id === msg.playerId)?.name;
 
-            // Sync host & all other peers
-            broadcastStateFromHost(res.state);
-            return;
-          }
+              const stateVersion = rosterChanged
+                ? broadcastStateFromHost(res.state, { skipPeerKey: peerKey })
+                : hostStateVersionRef.current;
 
-          if (msg.type === 'ACTION') {
-            const authenticatedPlayerId = peerKeyToPlayerIdRef.current.get(peerKey);
-            if (!authenticatedPlayerId || authenticatedPlayerId !== msg.playerId) {
-              logger.warn('SESSION', 'Host rejected unauthenticated ACTION', {
-                peerKey,
-                claimedPlayerId: msg.playerId,
-                authenticatedPlayerId: authenticatedPlayerId ?? null,
-                actionType: msg.action.type,
+              logger.info('SESSION', 'Host ACCEPTED JOIN — sending JOIN_ACCEPTED', {
+                peerKeyPrefix: peerKey.slice(0, 12),
+                playerId: msg.playerId,
+                stateVersion,
+                rosterChanged,
+                newPlayerCount: res.state.players.length,
+              });
+
+              transport.sendToPeer(peerKey, {
+                type: 'JOIN_ACCEPTED',
+                playerId: msg.playerId,
+                stateVersion,
+                view: projectPlayerView(res.state, msg.playerId),
               });
               return;
             }
-            mutateHostState(
-              (curr) => applyClientAction(curr, authenticatedPlayerId, msg.action),
-              `clientAction:${msg.action.type}`
-            );
-          }
+
+            if (msg.type === 'ACTION') {
+              const authenticatedPlayerId = peerKeyToPlayerIdRef.current.get(peerKey);
+              if (!authenticatedPlayerId || authenticatedPlayerId !== msg.playerId) {
+                logger.warn('SESSION', 'Host rejected unauthenticated ACTION', {
+                  peerKeyPrefix: peerKey.slice(0, 12),
+                  claimedPlayerId: msg.playerId,
+                  authenticatedPlayerId: authenticatedPlayerId ?? null,
+                  actionType: msg.action.type,
+                });
+                return;
+              }
+              if (msg.actionId && processedActionIdsRef.current.has(msg.actionId)) {
+                logger.debug('SESSION', 'Ignored duplicate retransmitted ACTION', {
+                  actionId: msg.actionId,
+                  actionType: msg.action.type,
+                });
+                return;
+              }
+              if (msg.actionId) {
+                processedActionIdsRef.current.add(msg.actionId);
+                processedActionOrderRef.current.push(msg.actionId);
+                while (processedActionOrderRef.current.length > MAX_PROCESSED_ACTION_IDS) {
+                  const oldest = processedActionOrderRef.current.shift();
+                  if (oldest) processedActionIdsRef.current.delete(oldest);
+                }
+              }
+              mutateHostState(
+                (curr) => applyClientAction(curr, authenticatedPlayerId, msg.action),
+                `clientAction:${msg.action.type}`
+              );
+            }
+          },
+          onPeerDisconnect: (peerKey) => {
+            const pid = peerKeyToPlayerIdRef.current.get(peerKey);
+            logger.warn('SESSION', 'Host observed peer disconnect', {
+              peerKeyPrefix: peerKey.slice(0, 12),
+              playerId: pid ?? null,
+            });
+            if (!pid) return;
+            peerKeyToPlayerIdRef.current.delete(peerKey);
+            if (playerIdToPeerKeyRef.current.get(pid) === peerKey) {
+              playerIdToPeerKeyRef.current.delete(pid);
+            }
+            mutateHostState((curr) => setPlayerConnected(curr, pid, false), 'peerDisconnect');
+          },
+          onError: (err) => {
+            logger.error('SESSION', 'Host transport reported error', { error: err });
+            setError(err);
+            setConnectionState('error');
+          },
         },
-        onPeerDisconnect: (peerKey) => {
-          const pid = peerKeyToPlayerIdRef.current.get(peerKey);
-          logger.warn('SESSION', 'Host observed peer disconnect', {
-            peerKey,
-            playerId: pid ?? null,
-          });
-          if (!pid) return;
-          peerKeyToPlayerIdRef.current.delete(peerKey);
-          if (playerIdToPeerKeyRef.current.get(pid) === peerKey) {
-            playerIdToPeerKeyRef.current.delete(pid);
-          }
-          mutateHostState((curr) => setPlayerConnected(curr, pid, false), 'peerDisconnect');
-        },
-        onError: (err) => {
-          logger.error('SESSION', 'Host transport reported error', { error: err });
-          setError(err);
-          setConnectionState('error');
-        },
-      });
+        {
+          secretKeyHex: identity.secretKeyHex,
+        }
+      );
     },
     [broadcastStateFromHost, cleanupTransports, mutateHostState, transportMode]
   );
 
   const hostRoom = useCallback(
     (hostName: string, voyageMode: VoyageMode = 'short', customRoomCode?: string) => {
-      const code = (customRoomCode?.trim().toUpperCase() || generateRoomCode(4)).slice(0, 8);
-      const hostId = generatePlayerId();
+      const code = normalizeRoomCode(customRoomCode || generateRoomCode(4)).slice(0, 8);
+      const identity = getOrCreateRoomIdentity(transportMode, code);
       logger.info('SESSION', 'hostRoom() called', {
         hostName,
         voyageMode,
         roomCode: code,
-        hostId,
+        hostId: identity.playerId,
       });
-      const initial = createLobbyState(code, hostId, hostName, voyageMode);
-      startHostWithState(initial, hostId);
+      const initial = createLobbyState(code, identity.playerId, hostName, voyageMode);
+      startHostWithState(initial, identity.playerId, identity.secretKeyHex);
     },
-    [startHostWithState]
+    [startHostWithState, transportMode]
   );
 
   const joinRoom = useCallback(
-    (roomCode: string, playerName: string, existingPlayerId?: string) => {
+    (
+      roomCode: string,
+      playerName: string,
+      existingPlayerId?: string,
+      expectedHostPubkey?: string
+    ) => {
       cleanupTransports();
       setError(null);
-      const cleanCode = roomCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const cleanCode = normalizeRoomCode(roomCode);
       const cleanName = playerName.trim() || 'Sailor';
-      const playerId = existingPlayerId || generatePlayerId();
+
+      // Reuse stable per-room playerId + secretKeyHex so retries never create ghost duplicates!
+      const identity = getOrCreateRoomIdentity(transportMode, cleanCode, existingPlayerId);
+      const playerId = identity.playerId;
 
       logger.info('SESSION', 'joinRoom() called', {
-        rawRoomCode: roomCode,
         cleanCode,
         playerName: cleanName,
         playerId,
         isReconnect: Boolean(existingPlayerId),
+        hasExpectedHostPubkey: Boolean(expectedHostPubkey),
         transportMode,
       });
 
       clientPlayerIdRef.current = playerId;
       clientNameRef.current = cleanName;
+      clientRoomCodeRef.current = cleanCode;
+      clientJoinedRef.current = false;
+      clientStateVersionRef.current = 0;
 
-      const session: SavedSession = {
+      const baseSession: SavedSession = {
         role: 'client',
         roomCode: cleanCode,
         playerId,
         playerName: cleanName,
         transportMode,
+        secretKeyHex: identity.secretKeyHex,
+        ...(expectedHostPubkey ? { hostPubkey: expectedHostPubkey } : {}),
       };
-      saveSession(session);
-      setSavedSession(session);
+      saveSession(baseSession);
+      setSavedSession(baseSession);
       updateDiagnosticContext({
         role: 'client',
         roomCode: cleanCode,
@@ -536,114 +724,200 @@ export function useGameSession(): GameSession {
       });
 
       const transport: ClientTransport =
-        transportMode === 'local' ? new LocalClientTransport() : new HybridClientTransport();
+        transportMode === 'local' ? new LocalClientTransport() : new NostrClientTransport();
       clientTransportRef.current = transport;
 
-      transport.connect(cleanCode, {
-        onStateChange: (state) => {
-          logger.info('SESSION', `Client connectionState -> ${state}`, {
-            roomCode: cleanCode,
-            playerId,
-          });
-          setConnectionState(state);
-          if (state === 'connected') {
-            logger.info('SESSION', 'Client connected — sending JOIN handshake', {
+      transport.connect(
+        cleanCode,
+        {
+          onStateChange: (state) => {
+            logger.info('SESSION', `Client connectionState -> ${state}`, {
               roomCode: cleanCode,
               playerId,
-              name: cleanName,
             });
-            transport.send({
-              type: 'JOIN',
-              playerId,
-              name: cleanName,
+            setConnectionState(state);
+            if (state === 'connected') {
+              if (!clientJoinedRef.current) {
+                logger.info('SESSION', 'Client connected — sending idempotent JOIN handshake', {
+                  roomCode: cleanCode,
+                  playerId,
+                  name: cleanName,
+                });
+                transport.send({
+                  type: 'JOIN',
+                  playerId,
+                  name: cleanName,
+                });
+              } else {
+                logger.info('SESSION', 'Client reconnected — sending RESYNC_REQ', {
+                  roomCode: cleanCode,
+                  playerId,
+                  lastStateVersion: clientStateVersionRef.current,
+                });
+                transport.send({
+                  type: 'RESYNC_REQ',
+                  playerId,
+                  lastStateVersion: clientStateVersionRef.current,
+                });
+              }
+            }
+          },
+          onMessage: (msg) => {
+            if (msg.type === 'JOIN_ACCEPTED') {
+              logger.info('SESSION', 'Client received JOIN_ACCEPTED!', {
+                playerId: msg.playerId,
+                roomCode: msg.view.roomCode,
+                stateVersion: msg.stateVersion,
+                phase: msg.view.phase,
+                playerCount: msg.view.players.length,
+              });
+              clientJoinedRef.current = true;
+              clientStateVersionRef.current = Math.max(
+                clientStateVersionRef.current,
+                msg.stateVersion
+              );
+              setError(null);
+              setView(msg.view);
+            } else if (msg.type === 'STATE_SYNC') {
+              if (msg.stateVersion < clientStateVersionRef.current) {
+                logger.debug('SESSION', 'Ignored stale out-of-order STATE_SYNC', {
+                  receivedVersion: msg.stateVersion,
+                  currentVersion: clientStateVersionRef.current,
+                });
+                return;
+              }
+              clientJoinedRef.current = true;
+              clientStateVersionRef.current = msg.stateVersion;
+              logger.debug('SESSION', 'Client received STATE_SYNC', {
+                roomCode: msg.view.roomCode,
+                stateVersion: msg.stateVersion,
+                phase: msg.view.phase,
+                activePhase: msg.view.activePhase?.type ?? null,
+                playerCount: msg.view.players.length,
+              });
+              setView(msg.view);
+            } else if (msg.type === 'HOST_AWAKE') {
+              if (!clientJoinedRef.current) {
+                logger.info('SESSION', 'Observed HOST_AWAKE while waiting — resending JOIN');
+                transport.send({
+                  type: 'JOIN',
+                  playerId,
+                  name: cleanName,
+                });
+              } else if (msg.stateVersion > clientStateVersionRef.current) {
+                logger.info('SESSION', 'Observed newer HOST_AWAKE — requesting RESYNC_REQ', {
+                  hostVersion: msg.stateVersion,
+                  localVersion: clientStateVersionRef.current,
+                });
+                transport.send({
+                  type: 'RESYNC_REQ',
+                  playerId,
+                  lastStateVersion: clientStateVersionRef.current,
+                });
+              }
+            } else if (msg.type === 'KICKED') {
+              logger.warn('SESSION', 'Client was removed by Host (KICKED)', {
+                reason: msg.reason,
+              });
+              setError(msg.reason);
+              cleanupTransports();
+              clearSession(transportMode);
+              clearRoomIdentity(transportMode, cleanCode);
+              setSavedSession(null);
+              setView(null);
+              setConnectionState('disconnected');
+            } else if (msg.type === 'JOIN_REJECTED') {
+              logger.error('SESSION', 'Client received JOIN_REJECTED', { reason: msg.reason });
+              setError(msg.reason);
+              setConnectionState('error');
+              cleanupTransports();
+              clearSession(transportMode);
+              clearRoomIdentity(transportMode, cleanCode);
+              setSavedSession(null);
+            } else if (msg.type === 'ROOM_CLOSED') {
+              logger.warn('SESSION', 'Client received ROOM_CLOSED from host');
+              setError('room_closed');
+              cleanupTransports();
+              clearSession(transportMode);
+              clearRoomIdentity(transportMode, cleanCode);
+              setSavedSession(null);
+              setView(null);
+              setConnectionState('disconnected');
+            }
+          },
+          onError: (err) => {
+            logger.error('SESSION', 'Client transport reported error', {
+              roomCode: cleanCode,
+              error: err,
             });
-          }
+            setError(err);
+          },
         },
-        onMessage: (msg) => {
-          if (msg.type === 'JOIN_ACCEPTED') {
-            logger.info('SESSION', 'Client received JOIN_ACCEPTED!', {
-              playerId: msg.playerId,
-              roomCode: msg.view.roomCode,
-              phase: msg.view.phase,
-              playerCount: msg.view.players.length,
-            });
-            setError(null);
-            setView(msg.view);
-          } else if (msg.type === 'STATE_SYNC') {
-            logger.debug('SESSION', 'Client received STATE_SYNC', {
-              roomCode: msg.view.roomCode,
-              phase: msg.view.phase,
-              activePhase: msg.view.activePhase?.type ?? null,
-              playerCount: msg.view.players.length,
-            });
-            setView(msg.view);
-          } else if (msg.type === 'JOIN_REJECTED') {
-            logger.error('SESSION', 'Client received JOIN_REJECTED', { reason: msg.reason });
-            setError(msg.reason);
-            setConnectionState('error');
-            clearSession(transportMode);
-            setSavedSession(null);
-          } else if (msg.type === 'ROOM_CLOSED') {
-            logger.warn('SESSION', 'Client received ROOM_CLOSED from host');
-            setError('room_closed');
-            cleanupTransports();
-            clearSession(transportMode);
-            setSavedSession(null);
-            setView(null);
-            setConnectionState('disconnected');
-          }
-        },
-        onError: (err) => {
-          logger.error('SESSION', 'Client transport reported error', {
-            roomCode: cleanCode,
-            error: err,
-          });
-          setError(err);
-        },
-      });
+        {
+          secretKeyHex: identity.secretKeyHex,
+          expectedHostPubkey,
+          onHostPubkeyLearned: (learnedPubkey) => {
+            const updated: SavedSession = { ...baseSession, hostPubkey: learnedPubkey };
+            saveSession(updated);
+            setSavedSession(updated);
+          },
+        }
+      );
     },
     [cleanupTransports, transportMode]
   );
 
   const resumeSavedSession = useCallback(() => {
     const saved = loadSession(transportMode);
-    logger.info('SESSION', 'resumeSavedSession() called', { saved });
+    logger.info('SESSION', 'resumeSavedSession() called', {
+      role: saved?.role,
+      roomCode: saved?.roomCode,
+      playerId: saved?.playerId,
+    });
     if (!saved) return;
     if (saved.role === 'host') {
       const savedHostState = loadHostState(transportMode);
       if (savedHostState && savedHostState.roomCode === saved.roomCode) {
-        // Mark non-host peers disconnected until they auto-reconnect
         const restored: HostGameState = {
           ...savedHostState,
           players: savedHostState.players.map((p) =>
             p.id === saved.playerId ? { ...p, connected: true } : { ...p, connected: false }
           ),
         };
-        startHostWithState(restored, saved.playerId);
+        startHostWithState(restored, saved.playerId, saved.secretKeyHex);
       } else {
         hostRoom(saved.playerName, 'short', saved.roomCode);
       }
     } else {
-      joinRoom(saved.roomCode, saved.playerName, saved.playerId);
+      joinRoom(saved.roomCode, saved.playerName, saved.playerId, saved.hostPubkey);
     }
   }, [hostRoom, joinRoom, startHostWithState, transportMode]);
 
   const discardSavedSession = useCallback(() => {
     logger.info('SESSION', 'discardSavedSession() called');
+    const saved = loadSession(transportMode);
+    if (saved) {
+      clearRoomIdentity(transportMode, saved.roomCode);
+    }
     clearSession(transportMode);
     setSavedSession(null);
   }, [transportMode]);
 
   const leaveRoom = useCallback(() => {
+    const activeCode = hostStateRef.current?.roomCode || clientRoomCodeRef.current;
     logger.info('SESSION', 'leaveRoom() called', {
       wasHost: Boolean(hostTransportRef.current),
       wasClient: Boolean(clientTransportRef.current),
+      roomCode: activeCode || null,
     });
     if (hostTransportRef.current) {
       hostTransportRef.current.broadcastClose();
     }
     cleanupTransports();
     clearSession(transportMode);
+    if (activeCode) {
+      clearRoomIdentity(transportMode, activeCode);
+    }
     setSavedSession(null);
     setView(null);
     setError(null);
@@ -665,15 +939,18 @@ export function useGameSession(): GameSession {
         );
         return;
       }
-      // Otherwise send over P2P DataChannel to Host
+      // Otherwise send encrypted E2EE ACTION over Nostr relays to Host
       if (clientTransportRef.current && clientPlayerIdRef.current) {
+        const actionId = generateActionId();
         logger.debug('SESSION', 'Sending client ACTION over transport', {
           playerId: clientPlayerIdRef.current,
+          actionId,
           actionType: action.type,
         });
         clientTransportRef.current.send({
           type: 'ACTION',
           playerId: clientPlayerIdRef.current,
+          actionId,
           action,
         });
       } else {
@@ -688,7 +965,23 @@ export function useGameSession(): GameSession {
   const hostActions: HostActions = useMemo(
     () => ({
       setVoyageMode: (mode) => mutateHostState((s) => setVoyageMode(s, mode), `setVoyageMode:${mode}`),
-      removePlayer: (pid) => mutateHostState((s) => removePlayerFromLobby(s, pid), 'removePlayer'),
+      removePlayer: (pid) => {
+        const peerKey = playerIdToPeerKeyRef.current.get(pid);
+        if (peerKey) {
+          hostTransportRef.current?.sendToPeer(peerKey, {
+            type: 'KICKED',
+            reason: 'removed_by_host',
+          });
+          playerIdToPeerKeyRef.current.delete(pid);
+          peerKeyToPlayerIdRef.current.delete(peerKey);
+          hostTransportRef.current?.forgetPeer?.(peerKey);
+          logger.info('SESSION', 'Removed peer mapping and sent KICKED on removePlayer', {
+            playerId: pid,
+            peerKeyPrefix: peerKey.slice(0, 12),
+          });
+        }
+        mutateHostState((s) => removePlayerFromLobby(s, pid), 'removePlayer');
+      },
       movePlayerSeat: (pid, dir) => mutateHostState((s) => movePlayerSeat(s, pid, dir), 'movePlayerSeat'),
       startGame: () => mutateHostState((s) => startGame(s), 'startGame'),
       resetToLobby: () => mutateHostState((s) => resetToLobby(s), 'resetToLobby'),
@@ -733,6 +1026,7 @@ export function useGameSession(): GameSession {
 
   return {
     view,
+    hostPubkey,
     connectionState,
     error,
     transportMode,

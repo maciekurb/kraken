@@ -1,7 +1,15 @@
+import { getConversationKey } from 'nostr-tools/nip44';
+import { normalizeRoomCode } from './protocol';
+
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-function bytesToBase64(bytes: Uint8Array): string {
+export const ROOM_PBKDF2_ITERATIONS = 50_000;
+const TAG_SALT = textEncoder.encode('ftk-companion-v2-tag-salt');
+const KEY_SALT = textEncoder.encode('ftk-companion-v2-key-salt');
+const E2EE_INFO = textEncoder.encode('ftk-v2-e2ee');
+
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i++) {
     binary += String.fromCharCode(bytes[i]);
@@ -9,7 +17,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function base64ToBytes(b64: string): Uint8Array {
+export function base64ToBytes(b64: string): Uint8Array {
   const binary = atob(b64);
   const out = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
@@ -18,101 +26,189 @@ function base64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
-function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+export function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
 }
 
-function fnv1aHex(input: string): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < input.length; i++) {
-    const c = input.charCodeAt(i);
-    h1 ^= c;
-    h1 = Math.imul(h1, 0x01000193);
-    h2 ^= c + i;
-    h2 = Math.imul(h2, 0x85ebca6b);
+export function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim().toLowerCase();
+  if (clean.length === 0 || clean.length % 2 !== 0 || !/^[0-9a-f]+$/.test(clean)) {
+    throw new Error('Invalid hex string');
   }
-  return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+export function isValidHexPubkey(pubkey: string | null | undefined): pubkey is string {
+  return typeof pubkey === 'string' && /^[0-9a-f]{64}$/.test(pubkey);
+}
+
+export function isValidHexSecretKey(secretKey: string | null | undefined): secretKey is string {
+  return typeof secretKey === 'string' && /^[0-9a-f]{64}$/.test(secretKey);
+}
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
+async function encryptAesGcm(
+  aesKey: CryptoKey,
+  prefix: 'r2:' | 'e2:',
+  payload: unknown,
+  aad?: string
+): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const plainBytes = textEncoder.encode(JSON.stringify(payload));
+  const params: AesGcmParams = aad
+    ? { name: 'AES-GCM', iv, additionalData: textEncoder.encode(aad) }
+    : { name: 'AES-GCM', iv };
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt(params, aesKey, plainBytes));
+  const combined = new Uint8Array(iv.length + encrypted.length);
+  combined.set(iv, 0);
+  combined.set(encrypted, iv.length);
+  return `${prefix}${bytesToBase64(combined)}`;
+}
+
+async function decryptAesGcm<T>(
+  aesKey: CryptoKey,
+  prefix: 'r2:' | 'e2:',
+  raw: string,
+  aad?: string
+): Promise<T | null> {
+  if (!raw.startsWith(prefix)) return null;
+  try {
+    const combined = base64ToBytes(raw.slice(prefix.length));
+    if (combined.length <= 12) return null;
+    const iv = combined.slice(0, 12);
+    const cipherBytes = combined.slice(12);
+    const params: AesGcmParams = aad
+      ? { name: 'AES-GCM', iv, additionalData: textEncoder.encode(aad) }
+      : { name: 'AES-GCM', iv };
+    const decrypted = await crypto.subtle.decrypt(params, aesKey, cipherBytes);
+    return JSON.parse(textDecoder.decode(decrypted)) as T;
+  } catch {
+    return null;
+  }
+}
+
+export interface PeerCipher {
+  encryptJson(payload: unknown, aad: string): Promise<string>;
+  decryptJson<T>(ciphertext: string, aad: string): Promise<T | null>;
 }
 
 export interface RoomCipher {
-  readonly roomTopicId: string;
-  encryptJson(payload: unknown): Promise<string>;
-  decryptJson<T>(ciphertext: string): Promise<T | null>;
+  /** Opaque 32-char hex tag used for Nostr #t subscription & routing (never exposes raw roomCode). */
+  readonly roomTag: string;
+  /** Room-wide AES-256-GCM cipher used only for initial manual JOIN handshake and non-secret broadcasts. */
+  encryptRoomJson(payload: unknown, aad?: string): Promise<string>;
+  decryptRoomJson<T>(ciphertext: string, aad?: string): Promise<T | null>;
+  /** Derives a pairwise E2EE AES-256-GCM cipher using secp256k1 ECDH + HKDF-SHA256 bound to roomTag. */
+  derivePeerCipher(mySecretKey: Uint8Array, peerPubkeyHex: string): Promise<PeerCipher>;
 }
 
 /**
- * Derives an opaque topic namespace and AES-256-GCM cipher from the room code
- * so messages relayed through public WSS brokers are not exposed in plaintext.
+ * Derives an opaque Nostr routing tag and AES-256-GCM room cipher using PBKDF2-SHA256
+ * (50,000 iterations), plus pairwise secp256k1 ECDH + HKDF-SHA256 E2EE ciphers for
+ * confidential Host <-> Player messages (secret roles, actions, cabin searches).
  */
-export async function createRoomCipher(roomCode: string): Promise<RoomCipher> {
-  const normalized = roomCode.trim().toUpperCase();
-  const hasSubtle = typeof crypto !== 'undefined' && Boolean(crypto.subtle);
-
-  if (!hasSubtle) {
-    // Graceful fallback in non-subtle test contexts
-    const fallbackId = fnv1aHex(`ftk-companion-v1-topic:${normalized}`);
-    return {
-      roomTopicId: fallbackId,
-      async encryptJson(payload: unknown): Promise<string> {
-        return `p1:${JSON.stringify(payload)}`;
-      },
-      async decryptJson<T>(raw: string): Promise<T | null> {
-        if (!raw.startsWith('p1:')) return null;
-        try {
-          return JSON.parse(raw.slice(3)) as T;
-        } catch {
-          return null;
-        }
-      },
-    };
+export async function createRoomCipher(
+  roomCode: string,
+  iterations: number = ROOM_PBKDF2_ITERATIONS
+): Promise<RoomCipher> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error('secure_context_required');
   }
 
-  const topicDigest = await crypto.subtle.digest(
-    'SHA-256',
-    textEncoder.encode(`ftk-companion-v1-topic:${normalized}`)
-  );
-  const roomTopicId = bytesToHex(new Uint8Array(topicDigest)).slice(0, 20);
+  const normalized = normalizeRoomCode(roomCode);
+  if (!normalized) {
+    throw new Error('invalid_room_code');
+  }
 
-  const keyDigest = await crypto.subtle.digest(
-    'SHA-256',
-    textEncoder.encode(`ftk-companion-v1-aes256:${normalized}`)
-  );
-  const aesKey = await crypto.subtle.importKey(
+  const baseKey = await crypto.subtle.importKey(
     'raw',
-    keyDigest,
-    { name: 'AES-GCM' },
+    textEncoder.encode(normalized),
+    'PBKDF2',
     false,
-    ['encrypt', 'decrypt']
+    ['deriveBits', 'deriveKey']
   );
+
+  const [tagBits, roomAesKey] = await Promise.all([
+    crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: TAG_SALT,
+        iterations,
+        hash: 'SHA-256',
+      },
+      baseKey,
+      128
+    ),
+    crypto.subtle.deriveKey(
+      {
+        name: 'PBKDF2',
+        salt: KEY_SALT,
+        iterations,
+        hash: 'SHA-256',
+      },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    ),
+  ]);
+
+  const roomTag = bytesToHex(new Uint8Array(tagBits));
+  const roomTagSalt = textEncoder.encode(roomTag);
 
   return {
-    roomTopicId,
-    async encryptJson(payload: unknown): Promise<string> {
-      const iv = crypto.getRandomValues(new Uint8Array(12));
-      const plainBytes = textEncoder.encode(JSON.stringify(payload));
-      const encrypted = new Uint8Array(
-        await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, plainBytes)
-      );
-      const combined = new Uint8Array(iv.length + encrypted.length);
-      combined.set(iv, 0);
-      combined.set(encrypted, iv.length);
-      return `e1:${bytesToBase64(combined)}`;
+    roomTag,
+    encryptRoomJson(payload: unknown, aad?: string): Promise<string> {
+      return encryptAesGcm(roomAesKey, 'r2:', payload, aad);
     },
-    async decryptJson<T>(raw: string): Promise<T | null> {
-      if (!raw.startsWith('e1:')) return null;
-      try {
-        const combined = base64ToBytes(raw.slice(3));
-        if (combined.length <= 12) return null;
-        const iv = combined.slice(0, 12);
-        const cipherBytes = combined.slice(12);
-        const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, cipherBytes);
-        return JSON.parse(textDecoder.decode(decrypted)) as T;
-      } catch {
-        return null;
+    decryptRoomJson<T>(raw: string, aad?: string): Promise<T | null> {
+      return decryptAesGcm<T>(roomAesKey, 'r2:', raw, aad);
+    },
+    async derivePeerCipher(mySecretKey: Uint8Array, peerPubkeyHex: string): Promise<PeerCipher> {
+      if (!isValidHexPubkey(peerPubkeyHex)) {
+        throw new Error('invalid_peer_pubkey');
       }
+      // Standard NIP-44 secp256k1 ECDH + HKDF-extract shared conversation key (32 bytes)
+      const sharedSecret = getConversationKey(mySecretKey, peerPubkeyHex);
+      const hkdfKey = await crypto.subtle.importKey(
+        'raw',
+        toArrayBuffer(sharedSecret),
+        'HKDF',
+        false,
+        ['deriveKey']
+      );
+      const peerAesKey = await crypto.subtle.deriveKey(
+        {
+          name: 'HKDF',
+          hash: 'SHA-256',
+          salt: roomTagSalt,
+          info: E2EE_INFO,
+        },
+        hkdfKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+
+      return {
+        encryptJson(payload: unknown, aad: string): Promise<string> {
+          return encryptAesGcm(peerAesKey, 'e2:', payload, aad);
+        },
+        decryptJson<T>(raw: string, aad: string): Promise<T | null> {
+          return decryptAesGcm<T>(peerAesKey, 'e2:', raw, aad);
+        },
+      };
     },
   };
 }
