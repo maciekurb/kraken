@@ -1,6 +1,6 @@
 import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
@@ -27,17 +27,55 @@ function resolveGitShortHash(): string {
 
 const appVersion = resolveAppVersion();
 const appCommit = resolveGitShortHash();
+const appBuildTime = new Date().toISOString();
+
+function versionManifestPlugin(manifest: {
+  version: string;
+  commit: string;
+  buildTime: string;
+}): Plugin {
+  const payload = `${JSON.stringify(manifest, null, 2)}\n`;
+  return {
+    name: 'ftk-version-manifest',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const pathname = req.url?.split('?')[0] ?? '';
+        if (pathname === '/version.json' || pathname.endsWith('/version.json')) {
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(payload);
+          return;
+        }
+        next();
+      });
+    },
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: payload,
+      });
+    },
+  };
+}
 
 export default defineConfig({
   base: './',
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
     __APP_COMMIT__: JSON.stringify(appCommit),
+    __APP_BUILD_TIME__: JSON.stringify(appBuildTime),
   },
   plugins: [
     react(),
+    versionManifestPlugin({
+      version: appVersion,
+      commit: appCommit,
+      buildTime: appBuildTime,
+    }),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'],
       manifest: {
         name: 'Feed the Kraken — Companion',
@@ -72,6 +110,10 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         runtimeCaching: [
+          {
+            urlPattern: /\/version\.json(?:\?.*)?$/i,
+            handler: 'NetworkOnly',
+          },
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
             handler: 'CacheFirst',

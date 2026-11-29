@@ -1,7 +1,8 @@
 import React, { useId } from 'react';
 import type { ThemeMode } from '../hooks/useTheme';
 import { useI18n } from '../i18n/I18nContext';
-import { APP_VERSION_LABEL } from '../version';
+import type { UpdateStatus } from '../pwa/updateManager';
+import { APP_VERSION_LABEL, formatAppVersion, type VersionManifest } from '../version';
 import { OverlayPortal } from './OverlayPortal';
 
 interface SettingsSheetProps {
@@ -13,6 +14,11 @@ interface SettingsSheetProps {
   wakeLockActive: boolean;
   wakeLockFailed: boolean;
   onToggleWakeLock: () => void;
+  updateStatus: UpdateStatus;
+  updateAvailable: boolean;
+  latestManifest: VersionManifest | null;
+  onCheckForUpdate: () => void;
+  onApplyUpdate: () => void;
   errorCount: number;
   onOpenLogs: () => void;
 }
@@ -26,11 +32,37 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   wakeLockActive,
   wakeLockFailed,
   onToggleWakeLock,
+  updateStatus,
+  updateAvailable,
+  latestManifest,
+  onCheckForUpdate,
+  onApplyUpdate,
   errorCount,
   onOpenLogs,
 }) => {
   const { t } = useI18n();
   const titleId = useId();
+  const isCheckingUpdate = updateStatus === 'checking';
+  const isApplyingUpdate = updateStatus === 'updating';
+  const latestVersionLabel = latestManifest ? formatAppVersion(latestManifest.version) : null;
+
+  const updateRowTitle = updateAvailable
+    ? latestVersionLabel
+      ? t('updateAvailableWithVersion', { version: latestVersionLabel })
+      : t('updateAvailableTitle')
+    : t('updateCheckTitle');
+
+  const updateRowDesc = updateAvailable
+    ? t('updateCheckDescAvailable')
+    : isCheckingUpdate
+      ? t('updateCheckDescChecking')
+      : updateStatus === 'up-to-date'
+        ? t('updateCheckDescUpToDate')
+        : updateStatus === 'offline'
+          ? t('updateCheckDescOffline')
+          : updateStatus === 'error'
+            ? t('updateCheckDescError')
+            : t('updateCheckDescIdle');
 
   return (
     <OverlayPortal
@@ -131,6 +163,44 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           >
             <span className="toggle-switch-thumb" />
           </span>
+        </div>
+      </button>
+
+      {/* App Updates */}
+      <button
+        type="button"
+        className={`settings-row-btn ${updateAvailable ? 'is-active' : ''}`}
+        disabled={isCheckingUpdate || isApplyingUpdate}
+        onClick={() => {
+          if (updateAvailable) {
+            onApplyUpdate();
+          } else {
+            onCheckForUpdate();
+          }
+        }}
+        data-testid="settings-update-btn"
+      >
+        <div className="settings-row-content">
+          <div style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: '0.86rem' }}>
+            {updateAvailable ? '↻ ' : ''}
+            {updateRowTitle}
+          </div>
+          <div
+            className={updateStatus === 'error' && !updateAvailable ? 'settings-row-error' : 'muted'}
+            style={{ fontSize: '0.8rem' }}
+            data-testid="settings-update-desc"
+          >
+            {updateRowDesc}
+          </div>
+        </div>
+        <div className="row-gap" style={{ gap: '0.35rem', flexShrink: 0 }}>
+          {isCheckingUpdate || isApplyingUpdate ? (
+            <span className="btn-spinner" aria-hidden="true" />
+          ) : updateAvailable ? (
+            <span className="update-action-pill is-available">{t('updateNowBtn')}</span>
+          ) : (
+            <span className="update-action-pill">{t('updateCheckAction')}</span>
+          )}
         </div>
       </button>
 

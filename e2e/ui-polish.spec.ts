@@ -288,3 +288,77 @@ test('Blocks UI controls while awaiting delayed responses and logs response time
   expect(logDump).toMatch(/Action response received: cabin_search_select_target \(\d+ms\)/);
   expect(logDump).toMatch(/Action response received: cabin_search_complete \(\d+ms\)/);
 });
+
+test('Checks for new app version on open and when returning to the app', async ({ page }) => {
+  let manifestFetches = 0;
+  let serveNewVersion = false;
+
+  await page.route('**/version.json*', async (route) => {
+    manifestFetches += 1;
+    if (!serveNewVersion) {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        version: '9.9.9',
+        commit: 'deadbee',
+        buildTime: '2099-01-01T00:00:00.000Z',
+      }),
+    });
+  });
+
+  await page.goto('/?transport=local');
+  await page.getByTestId('lang-en-btn').click();
+
+  // Startup check runs automatically and finds no newer version
+  await expect.poll(() => manifestFetches).toBeGreaterThanOrEqual(1);
+  await expect(page.getByTestId('update-banner')).toHaveCount(0);
+
+  // Settings reflects up-to-date status
+  await page.getByTestId('open-settings-btn').click();
+  await expect(page.getByTestId('settings-update-desc')).toContainText('latest version');
+  await page.keyboard.press('Escape');
+
+  // Simulate new release deployed while user switches away and returns to the app
+  const fetchesBeforeReturn = manifestFetches;
+  serveNewVersion = true;
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+
+  await expect.poll(() => manifestFetches).toBeGreaterThan(fetchesBeforeReturn);
+  const banner = page.getByTestId('update-banner');
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText('v9.9.9');
+
+  // Ensure update banner causes zero horizontal overflow on 390px mobile screen
+  const overflowWithBanner = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth
+  );
+  expect(overflowWithBanner).toBe(false);
+
+  // Dismissing the banner hides it but keeps the update indicator dot on Settings
+  await page.getByTestId('update-dismiss-btn').click();
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByTestId('settings-update-dot')).toBeVisible();
+
+  // Settings sheet shows the available update ready to install
+  await page.getByTestId('open-settings-btn').click();
+  await expect(page.getByTestId('settings-update-btn')).toContainText('v9.9.9');
+
+  // Stop serving fake version so clicking Update reloads cleanly back to current app
+  serveNewVersion = false;
+  await Promise.all([
+    page.waitForNavigation(),
+    page.getByTestId('settings-update-btn').click(),
+  ]);
+  await expect(page.getByTestId('home-app-version')).toBeVisible();
+  await expect(page.getByTestId('update-banner')).toHaveCount(0);
+});

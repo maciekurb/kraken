@@ -3,7 +3,7 @@
 ## Project Overview
 Serverless, end-to-end encrypted **tabletop companion PWA** for **Feed the Kraken (Essential Edition, 5–11 players)** in Polish (`pl`) and English (`en`), deployed as a static site on GitHub Pages (`https://maciekurb.github.io/kraken/`).
 
-- **Stack:** React 19, TypeScript (strict), Vite 6, `vite-plugin-pwa` (Workbox `autoUpdate`), `nostr-tools`, `qrcode`, Vitest (unit), Playwright (E2E).
+- **Stack:** React 19, TypeScript (strict), Vite 6, `vite-plugin-pwa` (Workbox `prompt` with automatic version checks on open/resume), `nostr-tools`, `qrcode`, Vitest (unit), Playwright (E2E).
 - **Networking Model (NOT P2P):** Uses **Serverless Multi-Relay Nostr Pub/Sub** over standard `wss://` port `443` (`kind: 29777` ephemeral events). WebRTC/PeerJS and MQTT were completely removed — players never connect directly peer-to-peer and never expose IP addresses to each other.
 - **Rules Reference:** Official Polish rulebook (`ftk_essential-edition_rules_pl-v1.5-1.pdf`) and player aid (`Feed_the_Kraken_Karta_pomocy_PL.pdf`) live in the repo root as source of truth for Essential Edition rules.
 

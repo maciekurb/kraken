@@ -13,6 +13,7 @@ export type LogScope =
   | 'LOCAL_NET'
   | 'ENGINE'
   | 'WAKELOCK'
+  | 'UPDATE'
   | 'I18N'
   | 'GLOBAL';
 

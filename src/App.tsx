@@ -3,7 +3,9 @@ import { DebugLogPanel, useLogEntries } from './components/DebugLogPanel';
 import { CompassIcon } from './components/icons/GameIcons';
 import { PlayerAid } from './components/PlayerAid';
 import { SettingsSheet } from './components/SettingsSheet';
+import { UpdateBanner } from './components/UpdateBanner';
 import { logger } from './debug/logger';
+import { useAppUpdate } from './hooks/useAppUpdate';
 import { useTheme } from './hooks/useTheme';
 import { useWakeLock } from './hooks/useWakeLock';
 import { useI18n } from './i18n/I18nContext';
@@ -26,6 +28,7 @@ export const App: React.FC = () => {
   const { theme, setTheme } = useTheme();
   const session = useGameSession();
   const wakeLock = useWakeLock();
+  const appUpdate = useAppUpdate();
   const [standaloneAid, setStandaloneAid] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
@@ -133,7 +136,7 @@ export const App: React.FC = () => {
 
           <button
             type="button"
-            className={`icon-pill-btn ${errorCount > 0 ? 'has-error' : ''}`}
+            className={`icon-pill-btn ${errorCount > 0 ? 'has-error' : appUpdate.updateAvailable ? 'has-update' : ''}`}
             onClick={() => {
               logger.debug('UI', 'Opened settings sheet');
               setSettingsOpen(true);
@@ -143,14 +146,28 @@ export const App: React.FC = () => {
             data-testid="open-settings-btn"
           >
             <GearIcon />
-            {errorCount > 0 && (
+            {errorCount > 0 ? (
               <span className="settings-error-dot" aria-hidden="true">
                 {errorCount > 9 ? '9+' : errorCount}
               </span>
-            )}
+            ) : appUpdate.updateAvailable ? (
+              <span
+                className="settings-update-dot"
+                aria-hidden="true"
+                data-testid="settings-update-dot"
+              />
+            ) : null}
           </button>
         </div>
       </header>
+
+      <UpdateBanner
+        visible={appUpdate.updateAvailable && !appUpdate.dismissed}
+        latestManifest={appUpdate.latestManifest}
+        isUpdating={appUpdate.status === 'updating'}
+        onApply={() => void appUpdate.applyUpdate()}
+        onDismiss={appUpdate.dismissUpdate}
+      />
 
       {/* Route Views */}
       {!session.view ? (
@@ -225,6 +242,11 @@ export const App: React.FC = () => {
         wakeLockActive={wakeLock.active}
         wakeLockFailed={wakeLock.failed}
         onToggleWakeLock={() => void wakeLock.toggle()}
+        updateStatus={appUpdate.status}
+        updateAvailable={appUpdate.updateAvailable}
+        latestManifest={appUpdate.latestManifest}
+        onCheckForUpdate={() => void appUpdate.checkNow()}
+        onApplyUpdate={() => void appUpdate.applyUpdate()}
         errorCount={errorCount}
         onOpenLogs={() => {
           logger.debug('UI', 'Opened diagnostic log panel from settings');
