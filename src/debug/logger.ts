@@ -14,6 +14,7 @@ export type LogScope =
   | 'ENGINE'
   | 'WAKELOCK'
   | 'UPDATE'
+  | 'PWA'
   | 'I18N'
   | 'GLOBAL';
 

@@ -6,6 +6,7 @@ import type { PendingRequest } from '../net/gameSession';
 import type { ConnectionState, TransportMode } from '../net/protocol';
 import { loadLastPlayerName, type SavedSession } from '../net/sessionStore';
 import { CompassIcon, CultLeaderIcon, PirateIcon, SailorIcon } from '../components/icons/GameIcons';
+import { PwaInstallIcon } from '../components/PwaInstallTip';
 import { APP_VERSION_LABEL } from '../version';
 
 interface HomeScreenProps {
@@ -15,6 +16,8 @@ interface HomeScreenProps {
   transportMode: TransportMode;
   savedSession: SavedSession | null;
   initialJoinCode: string;
+  showInstallBadge: boolean;
+  canNativeInstall: boolean;
   onHost: (name: string, voyageMode: VoyageMode) => void;
   onJoin: (roomCode: string, name: string) => void;
   onResume: () => void;
@@ -22,6 +25,7 @@ interface HomeScreenProps {
   onOpenAid: () => void;
   onClearError: () => void;
   onOpenLogs: () => void;
+  onInstallBadgeClick: () => void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
@@ -31,6 +35,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   transportMode,
   savedSession,
   initialJoinCode,
+  showInstallBadge,
+  canNativeInstall,
   onHost,
   onJoin,
   onResume,
@@ -38,6 +44,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenAid,
   onClearError,
   onOpenLogs,
+  onInstallBadgeClick,
 }) => {
   const { t } = useI18n();
   const [mode, setMode] = useState<'host' | 'join'>(initialJoinCode ? 'join' : 'host');
@@ -347,6 +354,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <CompassIcon size={22} />
         {t('openPlayerAid')}
       </button>
+
+      {showInstallBadge && (
+        <div className="pwa-home-badge-wrap">
+          <button
+            type="button"
+            className="pwa-home-badge-btn"
+            onClick={onInstallBadgeClick}
+            data-testid="home-pwa-install-badge"
+          >
+            <span className="pwa-tip-badge">
+              <PwaInstallIcon size={12} />
+              <span>{t('pwaTipBadge')}</span>
+            </span>
+            <span>{canNativeInstall ? t('pwaInstallNowBtn') : t('pwaHomeBadgeBtn')}</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      )}
 
       <footer
         className="app-version-footer"

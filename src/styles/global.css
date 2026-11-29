@@ -494,6 +494,10 @@ textarea {
   padding-bottom: calc(2.2rem + env(safe-area-inset-bottom));
 }
 
+.main-content.no-nav.has-bottom-install-tip {
+  padding-bottom: calc(13rem + env(safe-area-inset-bottom));
+}
+
 .parchment-card {
   background: var(--parchment-card);
   border: 1.5px solid var(--parchment-border);
@@ -1900,6 +1904,356 @@ textarea {
   font-size: 0.72rem;
   line-height: 1.4;
   resize: vertical;
+}
+
+/* ============================================================================
+   PWA FIRST-VISIT INSTALL TIP, BADGE, ARROWS & GUIDE SHEET
+   ============================================================================ */
+@keyframes pwa-bounce-down {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(5px);
+  }
+}
+
+@keyframes pwa-bounce-up-right {
+  0%, 100% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(3px, -3px);
+  }
+}
+
+.pwa-install-toast {
+  background: linear-gradient(160deg, var(--wood-mid) 0%, var(--wood-dark) 100%);
+  color: #f8f0df;
+  border: 1.5px solid var(--brass-gold);
+  border-radius: var(--radius-md);
+  padding: 0.72rem 0.85rem 0.78rem;
+  box-shadow:
+    0 10px 28px rgba(14, 8, 4, 0.38),
+    inset 0 1px 0 rgba(242, 215, 142, 0.22);
+  animation: fade-up 0.24s ease-out both;
+}
+
+.pwa-install-toast-top {
+  position: relative;
+  margin: 0.75rem 0.95rem 0;
+}
+
+.pwa-install-toast-top::before {
+  content: '';
+  position: absolute;
+  top: -7px;
+  right: 22px;
+  width: 12px;
+  height: 12px;
+  background: var(--wood-mid);
+  border-top: 1.5px solid var(--brass-gold);
+  border-left: 1.5px solid var(--brass-gold);
+  transform: rotate(45deg);
+}
+
+.pwa-install-toast-bottom {
+  position: fixed;
+  bottom: calc(1.55rem + env(safe-area-inset-bottom));
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: calc(100% - 1.5rem);
+  max-width: 520px;
+  z-index: 45;
+  box-shadow:
+    0 14px 36px rgba(10, 5, 2, 0.56),
+    0 0 0 1px rgba(242, 215, 142, 0.18);
+}
+
+.pwa-install-toast-bottom::after {
+  content: '';
+  position: absolute;
+  bottom: -7px;
+  left: calc(50% - 6px);
+  width: 12px;
+  height: 12px;
+  background: var(--wood-dark);
+  border-right: 1.5px solid var(--brass-gold);
+  border-bottom: 1.5px solid var(--brass-gold);
+  transform: rotate(45deg);
+}
+
+.pwa-arrow-indicator {
+  display: flex;
+  align-items: center;
+  gap: 0.32rem;
+  color: var(--brass-light);
+  font-family: var(--font-display);
+  font-size: 0.67rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.pwa-arrow-top-right {
+  justify-content: flex-end;
+  margin-bottom: 0.35rem;
+  padding-bottom: 0.28rem;
+  border-bottom: 1px dashed rgba(242, 215, 142, 0.24);
+}
+
+.pwa-arrow-bottom-center {
+  justify-content: center;
+  margin-top: 0.55rem;
+  padding-top: 0.35rem;
+  border-top: 1px dashed rgba(242, 215, 142, 0.24);
+}
+
+.pwa-arrow-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--brass-light);
+  filter: drop-shadow(0 0 6px rgba(242, 215, 142, 0.5));
+}
+
+.pwa-arrow-bounce-up-right {
+  animation: pwa-bounce-up-right 1.4s ease-in-out infinite;
+}
+
+.pwa-arrow-bounce-down {
+  animation: pwa-bounce-down 1.3s ease-in-out infinite;
+}
+
+.pwa-toast-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.pwa-toast-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.pwa-tip-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--brass-light) 0%, var(--brass-gold) 100%);
+  color: var(--wood-dark);
+  border: 1px solid var(--brass-dark);
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
+.pwa-toast-title {
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--brass-light);
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+}
+
+.pwa-toast-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(242, 215, 142, 0.32);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8f0df;
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.pwa-toast-close:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: var(--brass-light);
+}
+
+.pwa-toast-body {
+  margin: 0 0 0.62rem;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  color: #efe4cd;
+}
+
+.pwa-inline-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  padding: 0.06rem 0.38rem;
+  margin: 0 0.12rem;
+  border-radius: 6px;
+  background: rgba(242, 215, 142, 0.18);
+  border: 1px solid rgba(242, 215, 142, 0.45);
+  color: var(--brass-light);
+  font-family: var(--font-display);
+  font-size: 0.74rem;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.pwa-inline-icon {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.pwa-toast-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.pwa-toast-primary-btn {
+  flex: 1 1 135px;
+  min-height: 36px;
+}
+
+.pwa-toast-secondary-btn {
+  min-height: 36px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8f0df;
+  border-color: rgba(242, 215, 142, 0.38);
+}
+
+.pwa-toast-secondary-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: var(--brass-light);
+}
+
+/* HomeScreen returning-visitor install badge */
+.pwa-home-badge-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 0.7rem;
+}
+
+.pwa-home-badge-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 38px;
+  padding: 0.32rem 0.78rem;
+  border-radius: 999px;
+  border: 1px solid var(--parchment-border);
+  background: var(--parchment-card);
+  color: var(--ink-secondary);
+  font-family: var(--font-display);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.15s, background 0.15s, transform 0.08s;
+}
+
+.pwa-home-badge-btn:hover {
+  border-color: var(--brass-gold);
+  background: var(--surface-hover);
+  color: var(--ink-primary);
+}
+
+.pwa-home-badge-btn:active {
+  transform: scale(0.98);
+}
+
+/* Install Guide Sheet */
+.pwa-benefits-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.8rem;
+}
+
+.pwa-benefit-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--parchment-border);
+  color: var(--ink-secondary);
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.pwa-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.pwa-step-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.65rem 0.75rem;
+  background: var(--parchment-card);
+  border: 1px solid var(--parchment-border);
+  border-radius: var(--radius-sm);
+}
+
+.pwa-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, var(--brass-light) 0%, var(--brass-gold) 100%);
+  color: var(--wood-dark);
+  border: 1px solid var(--brass-dark);
+  font-family: var(--font-display);
+  font-size: 0.76rem;
+  font-weight: 800;
+  flex-shrink: 0;
+  margin-top: 0.05rem;
+}
+
+.pwa-step-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.pwa-step-title {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: var(--font-display);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  margin-bottom: 0.18rem;
+}
+
+.pwa-step-text p {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.38;
 }
 
 /* ============================================================================

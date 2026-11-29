@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { DebugLogPanel, useLogEntries } from './components/DebugLogPanel';
 import { CompassIcon } from './components/icons/GameIcons';
 import { PlayerAid } from './components/PlayerAid';
+import { PwaInstallGuideSheet, PwaInstallToast } from './components/PwaInstallTip';
 import { SettingsSheet } from './components/SettingsSheet';
 import { UpdateBanner } from './components/UpdateBanner';
 import { logger } from './debug/logger';
 import { useAppUpdate } from './hooks/useAppUpdate';
+import { usePwaInstall } from './hooks/usePwaInstall';
 import { useTheme } from './hooks/useTheme';
 import { useWakeLock } from './hooks/useWakeLock';
 import { useI18n } from './i18n/I18nContext';
@@ -29,6 +31,7 @@ export const App: React.FC = () => {
   const session = useGameSession();
   const wakeLock = useWakeLock();
   const appUpdate = useAppUpdate();
+  const pwaInstall = usePwaInstall();
   const [standaloneAid, setStandaloneAid] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
@@ -90,6 +93,17 @@ export const App: React.FC = () => {
           : session.connectionState === 'error'
             ? t('connError')
             : '';
+
+  const updateBannerVisible = appUpdate.updateAvailable && !appUpdate.dismissed;
+  const showInstallToast =
+    pwaInstall.shouldShowFirstVisitTip &&
+    currentScreen === 'home' &&
+    !updateBannerVisible &&
+    !settingsOpen &&
+    !logsOpen &&
+    !pwaInstall.guideOpen;
+  const hasBottomInstallToast =
+    showInstallToast && pwaInstall.env.arrowDirection === 'down-center';
 
   return (
     <div className="app-shell">
@@ -162,16 +176,26 @@ export const App: React.FC = () => {
       </header>
 
       <UpdateBanner
-        visible={appUpdate.updateAvailable && !appUpdate.dismissed}
+        visible={updateBannerVisible}
         latestManifest={appUpdate.latestManifest}
         isUpdating={appUpdate.status === 'updating'}
         onApply={() => void appUpdate.applyUpdate()}
         onDismiss={appUpdate.dismissUpdate}
       />
 
+      <PwaInstallToast
+        visible={showInstallToast}
+        env={pwaInstall.env}
+        canNativeInstall={pwaInstall.canNativeInstall}
+        isPrompting={pwaInstall.isPrompting}
+        onNativeInstall={() => void pwaInstall.promptInstall()}
+        onOpenGuide={pwaInstall.openGuide}
+        onDismiss={pwaInstall.dismissTip}
+      />
+
       {/* Route Views */}
       {!session.view ? (
-        <main className="main-content no-nav">
+        <main className={`main-content no-nav ${hasBottomInstallToast ? 'has-bottom-install-tip' : ''}`}>
           {standaloneAid ? (
             <div className="screen-enter">
               <button
@@ -193,6 +217,8 @@ export const App: React.FC = () => {
               transportMode={session.transportMode}
               savedSession={session.savedSession}
               initialJoinCode={initialJoinCode}
+              showInstallBadge={!pwaInstall.isInstalled && pwaInstall.dismissed}
+              canNativeInstall={pwaInstall.canNativeInstall}
               onHost={(name, mode) => session.hostRoom(name, mode)}
               onJoin={(code, name) => {
                 const pinnedHost =
@@ -206,6 +232,13 @@ export const App: React.FC = () => {
               onOpenAid={() => setStandaloneAid(true)}
               onClearError={session.clearError}
               onOpenLogs={() => setLogsOpen(true)}
+              onInstallBadgeClick={() => {
+                if (pwaInstall.canNativeInstall) {
+                  void pwaInstall.promptInstall();
+                } else {
+                  pwaInstall.openGuide();
+                }
+              }}
             />
           )}
         </main>
@@ -242,6 +275,10 @@ export const App: React.FC = () => {
         wakeLockActive={wakeLock.active}
         wakeLockFailed={wakeLock.failed}
         onToggleWakeLock={() => void wakeLock.toggle()}
+        pwaInstalled={pwaInstall.isInstalled}
+        canNativeInstall={pwaInstall.canNativeInstall}
+        onNativeInstall={() => void pwaInstall.promptInstall()}
+        onOpenInstallGuide={pwaInstall.openGuide}
         updateStatus={appUpdate.status}
         updateAvailable={appUpdate.updateAvailable}
         latestManifest={appUpdate.latestManifest}
@@ -252,6 +289,16 @@ export const App: React.FC = () => {
           logger.debug('UI', 'Opened diagnostic log panel from settings');
           setLogsOpen(true);
         }}
+      />
+
+      <PwaInstallGuideSheet
+        open={pwaInstall.guideOpen}
+        onClose={pwaInstall.closeGuide}
+        env={pwaInstall.env}
+        canNativeInstall={pwaInstall.canNativeInstall}
+        isPrompting={pwaInstall.isPrompting}
+        onNativeInstall={() => void pwaInstall.promptInstall()}
+        onDismissTip={pwaInstall.dismissTip}
       />
 
       <DebugLogPanel open={logsOpen} onClose={() => setLogsOpen(false)} />

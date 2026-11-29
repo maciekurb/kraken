@@ -4,6 +4,7 @@ import { useI18n } from '../i18n/I18nContext';
 import type { UpdateStatus } from '../pwa/updateManager';
 import { APP_VERSION_LABEL, formatAppVersion, type VersionManifest } from '../version';
 import { OverlayPortal } from './OverlayPortal';
+import { PwaInstallIcon } from './PwaInstallTip';
 
 interface SettingsSheetProps {
   open: boolean;
@@ -14,6 +15,10 @@ interface SettingsSheetProps {
   wakeLockActive: boolean;
   wakeLockFailed: boolean;
   onToggleWakeLock: () => void;
+  pwaInstalled: boolean;
+  canNativeInstall: boolean;
+  onNativeInstall: () => void;
+  onOpenInstallGuide: () => void;
   updateStatus: UpdateStatus;
   updateAvailable: boolean;
   latestManifest: VersionManifest | null;
@@ -32,6 +37,10 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   wakeLockActive,
   wakeLockFailed,
   onToggleWakeLock,
+  pwaInstalled,
+  canNativeInstall,
+  onNativeInstall,
+  onOpenInstallGuide,
   updateStatus,
   updateAvailable,
   latestManifest,
@@ -163,6 +172,50 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           >
             <span className="toggle-switch-thumb" />
           </span>
+        </div>
+      </button>
+
+      {/* Install as App (PWA) */}
+      <button
+        type="button"
+        className={`settings-row-btn ${!pwaInstalled && canNativeInstall ? 'is-active' : ''}`}
+        disabled={pwaInstalled}
+        onClick={() => {
+          if (pwaInstalled) return;
+          if (canNativeInstall) {
+            onClose();
+            onNativeInstall();
+          } else {
+            onClose();
+            onOpenInstallGuide();
+          }
+        }}
+        data-testid="settings-pwa-install-btn"
+      >
+        <div className="settings-row-content">
+          <div
+            className="row-gap"
+            style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: '0.86rem', gap: '0.35rem' }}
+          >
+            <PwaInstallIcon size={15} />
+            <span>{t('pwaSettingsTitle')}</span>
+          </div>
+          <div className="muted" style={{ fontSize: '0.8rem' }}>
+            {pwaInstalled
+              ? t('pwaSettingsDescInstalled')
+              : canNativeInstall
+                ? t('pwaSettingsDescReady')
+                : t('pwaSettingsDescGuide')}
+          </div>
+        </div>
+        <div className="row-gap" style={{ gap: '0.35rem', flexShrink: 0 }}>
+          {pwaInstalled ? (
+            <span className="update-action-pill">{t('pwaSettingsInstalledPill')}</span>
+          ) : canNativeInstall ? (
+            <span className="update-action-pill is-available">{t('pwaSettingsActionInstall')}</span>
+          ) : (
+            <span className="update-action-pill">{t('pwaSettingsActionGuide')}</span>
+          )}
         </div>
       </button>
 

@@ -362,3 +362,128 @@ test('Checks for new app version on open and when returning to the app', async (
   await expect(page.getByTestId('home-app-version')).toBeVisible();
   await expect(page.getByTestId('update-banner')).toHaveCount(0);
 });
+
+test('First-visit PWA install tip: badge, arrows, guide sheet portal, dismissal persistence, native prompt, iOS Safari & standalone suppression', async ({
+  browser,
+  page,
+}) => {
+  // 1. Default desktop/Chromium UA -> first-visit top-right toast with PWA badge & arrow
+  await page.goto('/?transport=local');
+  const toast = page.getByTestId('pwa-install-toast');
+  await expect(toast).toBeVisible();
+  await expect(toast).toHaveAttribute('data-arrow', 'up-right');
+  await expect(page.getByTestId('pwa-install-badge')).toBeVisible();
+  await expect(page.getByTestId('pwa-install-arrow')).toBeVisible();
+
+  // Zero horizontal overflow with toast visible on 390px viewport
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+  ).toBe(false);
+
+  // 2. Open "How to install" guide sheet -> verify portaled to document.body + platform tabs work
+  await page.getByTestId('pwa-tip-help-btn').click();
+  const guideSheet = page.getByTestId('pwa-install-guide-sheet');
+  await expect(guideSheet).toBeVisible();
+  expect(await guideSheet.evaluate((el) => el.parentElement === document.body)).toBe(true);
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe('hidden');
+
+  await page.getByTestId('pwa-guide-tab-ios').click();
+  await expect(page.getByTestId('pwa-guide-panel-ios')).toBeVisible();
+  await page.getByTestId('pwa-guide-tab-android').click();
+  await expect(page.getByTestId('pwa-guide-panel-android')).toBeVisible();
+  await page.getByTestId('pwa-guide-tab-desktop').click();
+  await expect(page.getByTestId('pwa-guide-panel-desktop')).toBeVisible();
+
+  // Closing via Escape leaves the first-visit toast visible until explicitly dismissed
+  await page.keyboard.press('Escape');
+  await expect(guideSheet).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe('');
+  await expect(toast).toBeVisible();
+
+  // 3. Simulate beforeinstallprompt -> toast upgrades to direct 1-tap Install button
+  await page.evaluate(() => {
+    const state = { prompted: 0 };
+    (window as unknown as Record<string, unknown>).__pwaPromptState = state;
+    const ev = new Event('beforeinstallprompt', { cancelable: true }) as Event & {
+      platforms: string[];
+      prompt: () => Promise<void>;
+      userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+    };
+    ev.platforms = ['web'];
+    ev.prompt = async () => {
+      state.prompted += 1;
+    };
+    ev.userChoice = Promise.resolve({ outcome: 'dismissed', platform: 'web' });
+    window.dispatchEvent(ev);
+  });
+
+  const installBtn = page.getByTestId('pwa-tip-install-btn');
+  await expect(installBtn).toBeVisible();
+  await installBtn.click();
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { __pwaPromptState?: { prompted: number } }).__pwaPromptState?.prompted
+    )
+  ).toBe(1);
+
+  // 4. Dismissing toast hides it, persists across reload, and exposes Home badge + Settings row
+  await page.getByTestId('pwa-tip-dismiss-btn').click();
+  await expect(toast).toHaveCount(0);
+  await expect(page.getByTestId('home-pwa-install-badge')).toBeVisible();
+
+  await page.reload();
+  await expect(toast).toHaveCount(0);
+  await expect(page.getByTestId('home-pwa-install-badge')).toBeVisible();
+
+  // Re-open install guide from Settings sheet
+  await page.getByTestId('open-settings-btn').click();
+  await page.getByTestId('settings-pwa-install-btn').click();
+  await expect(guideSheet).toBeVisible();
+  await page.getByTestId('pwa-guide-done-btn').click();
+  await expect(guideSheet).toHaveCount(0);
+
+  // 5. iPhone Safari context -> bottom-anchored toast with downward pointer arrow + zero overflow
+  const iosContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    userAgent:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    hasTouch: true,
+  });
+  const iosPage = await iosContext.newPage();
+  await iosPage.goto('/?transport=local');
+  const iosToast = iosPage.getByTestId('pwa-install-toast');
+  await expect(iosToast).toBeVisible();
+  await expect(iosToast).toHaveAttribute('data-arrow', 'down-center');
+  await expect(iosToast).toHaveAttribute('data-platform', 'ios-safari');
+  await expect(iosPage.getByTestId('pwa-install-arrow')).toBeVisible();
+  expect(
+    await iosPage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+  ).toBe(false);
+  await iosContext.close();
+
+  // 6. Standalone (already installed PWA) -> toast and Home install badge are suppressed
+  const standaloneContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const standalonePage = await standaloneContext.newPage();
+  await standalonePage.addInitScript(() => {
+    const origMatchMedia = window.matchMedia.bind(window);
+    window.matchMedia = (query: string) => {
+      if (query === '(display-mode: standalone)') {
+        return {
+          matches: true,
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        } as MediaQueryList;
+      }
+      return origMatchMedia(query);
+    };
+  });
+  await standalonePage.goto('/?transport=local');
+  await expect(standalonePage.getByTestId('pwa-install-toast')).toHaveCount(0);
+  await expect(standalonePage.getByTestId('home-pwa-install-badge')).toHaveCount(0);
+  await standaloneContext.close();
+});
