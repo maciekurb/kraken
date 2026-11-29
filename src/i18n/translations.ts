@@ -3,7 +3,7 @@ export type Lang = 'pl' | 'en';
 export const translations = {
   pl: {
     appTitle: 'Feed the Kraken',
-    appSubtitle: 'Towarzysz pokładowy P2P',
+    appSubtitle: 'Towarzysz pokładowy',
     tagline: 'Ukryte tożsamości i rytuały kultu — bez zamykania oczu!',
     langLabel: 'Język',
     // Home
@@ -26,7 +26,7 @@ export const translations = {
     localModeBanner: 'Tryb lokalny (BroadcastChannel — wielokartowy test)',
     // Connection
     connConnecting: 'Łączenie z pokładem…',
-    connConnected: 'Połączono P2P',
+    connConnected: 'Połączono',
     connReconnecting: 'Ponowne łączenie…',
     connError: 'Błąd połączenia',
     connDisconnected: 'Rozłączono',
@@ -292,7 +292,7 @@ export const translations = {
     wakeLockUnsupported: 'Niedostępne w tej przeglądarce',
     wakeLockFailed: 'Zablokowane przez przeglądarkę lub tryb oszczędzania energii',
     diagnosticsTitle: 'Logi diagnostyczne',
-    diagnosticsDesc: 'Sprawdź połączenie P2P lub skopiuj logi',
+    diagnosticsDesc: 'Sprawdź stan połączenia lub skopiuj logi',
     appVersionLabel: 'Wersja',
     closeLabel: 'Zamknij',
     // Confirmations
@@ -333,7 +333,7 @@ export const translations = {
   },
   en: {
     appTitle: 'Feed the Kraken',
-    appSubtitle: 'P2P Tabletop Companion',
+    appSubtitle: 'Tabletop Companion',
     tagline: 'Hidden identities & cult rituals — no eyes closed!',
     langLabel: 'Language',
     // Home
@@ -356,7 +356,7 @@ export const translations = {
     localModeBanner: 'Local Mode (BroadcastChannel — multi-tab test)',
     // Connection
     connConnecting: 'Connecting to ship…',
-    connConnected: 'P2P Connected',
+    connConnected: 'Connected',
     connReconnecting: 'Reconnecting…',
     connError: 'Connection Error',
     connDisconnected: 'Disconnected',
@@ -622,7 +622,7 @@ export const translations = {
     wakeLockUnsupported: 'Not supported in this browser',
     wakeLockFailed: 'Blocked by browser or Low Power Mode',
     diagnosticsTitle: 'Diagnostic Logs',
-    diagnosticsDesc: 'Inspect P2P status or export logs',
+    diagnosticsDesc: 'Inspect connection status or export logs',
     appVersionLabel: 'Version',
     closeLabel: 'Close',
     // Confirmations

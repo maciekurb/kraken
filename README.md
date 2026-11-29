@@ -1,12 +1,12 @@
-# Feed the Kraken — P2P Companion PWA
+# Feed the Kraken — Companion PWA
 
-A serverless **Peer-to-Peer Progressive Web App (PWA)** built for **GitHub Pages** that serves as a tabletop helper for the physical board game **Feed the Kraken** (Essential Edition, 5–11 players), supporting **Polish (`PL`)** and **English (`EN`)**.
+A serverless, end-to-end encrypted **Progressive Web App (PWA)** built for **GitHub Pages** that serves as a tabletop helper for the physical board game **Feed the Kraken** (Essential Edition, 5–11 players), supporting **Polish (`PL`)** and **English (`EN`)**.
 
 Keep playing with the physical board, wooden ship, navigation cards, captain's logbook, and flintlock guns — while eliminating every *"everyone close your eyes"* phase!
 
 ## Features
 
-- **Serverless P2P Star Topology (`PeerJS` WebRTC)**: One player hosts a room and shares a **QR code**, invite link, or 4-character room code. The Host maintains authoritative game state and sends each connected player *only* their filtered private view.
+- **Serverless E2EE Multi-Relay Nostr Transport (`wss://` port 443)**: One player hosts a room and shares a **QR code**, invite link, or 4-character room code. Messages fan out across a redundant pool of public Nostr relays using ephemeral events (`kind: 29777`) and pairwise `secp256k1` ECDH + AES-256-GCM encryption — no direct IP exposure, and the Host sends each connected player *only* their filtered private view.
 - **Mobile-Ready Resilience**: Session & host-state persistence in `localStorage`, automatic lock-screen / refresh reconnection, optional Screen Wake Lock, and full offline PWA caching (`vite-plugin-pwa`).
 - **Complete Secret-Phase Automation**:
   - **5–11 Player Faction Distribution** (including the official **5-player variable Sailor/Pirate split** and **11-player blind starting Cultist**).

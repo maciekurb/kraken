@@ -42,7 +42,7 @@ export default defineConfig({
       manifest: {
         name: 'Feed the Kraken — Companion',
         short_name: 'Kraken Helper',
-        description: 'P2P tabletop companion for Feed the Kraken (PL/EN). Secret roles, cult rituals, and player aid without closing your eyes.',
+        description: 'Serverless encrypted tabletop companion for Feed the Kraken (PL/EN). Secret roles, cult rituals, and player aid without closing your eyes.',
         theme_color: '#1d120c',
         background_color: '#1d120c',
         display: 'standalone',

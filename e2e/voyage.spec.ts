@@ -19,7 +19,7 @@ async function revealMyFaction(page: Page): Promise<string> {
   return factionText;
 }
 
-test('full 6-player Feed the Kraken P2P companion voyage (PL/EN, Pirate Reveal, Cabin Search, Flogging, Cult Rituals, Kraken Win)', async ({
+test('full 6-player Feed the Kraken companion voyage (PL/EN, Pirate Reveal, Cabin Search, Flogging, Cult Rituals, Kraken Win)', async ({
   context,
 }) => {
   const names = ['Alicja', 'Bartek', 'Celina', 'Dawid', 'Ewa', 'Filip'];
@@ -30,7 +30,7 @@ test('full 6-player Feed the Kraken P2P companion voyage (PL/EN, Pirate Reveal, 
   pages.push(hostPage);
   await hostPage.goto('/?transport=local');
   await hostPage.getByTestId('lang-pl-btn').click();
-  await expect(hostPage.getByText('Towarzysz pokładowy P2P')).toBeVisible();
+  await expect(hostPage.getByText('Towarzysz pokładowy')).toBeVisible();
   await snap(hostPage, '01-home-pl.png');
 
   await hostPage.getByTestId('open-offline-aid-btn').click();
@@ -40,7 +40,7 @@ test('full 6-player Feed the Kraken P2P companion voyage (PL/EN, Pirate Reveal, 
 
   // Switch to EN for deterministic role assertions
   await hostPage.getByTestId('lang-en-btn').click();
-  await expect(hostPage.getByText('P2P Tabletop Companion')).toBeVisible();
+  await expect(hostPage.getByText('Tabletop Companion')).toBeVisible();
 
   // Host creates room
   await hostPage.getByTestId('player-name-input').fill(names[0]);
