@@ -330,6 +330,11 @@ export const translations = {
     aidTableMutinyShort: 'Bunt',
     // Collapsible sections
     showLogCount: '{count} wpisów',
+    // Pending response UI
+    awaitingResponse: 'Oczekiwanie na odpowiedź…',
+    awaitingHostResponse: 'Oczekiwanie na odpowiedź Hosta…',
+    sendingAction: 'Wysyłanie…',
+    debugCtxLastRtt: 'Ostatnia odp.',
   },
   en: {
     appTitle: 'Feed the Kraken',
@@ -660,6 +665,11 @@ export const translations = {
     aidTableMutinyShort: 'Mut.',
     // Collapsible sections
     showLogCount: '{count} entries',
+    // Pending response UI
+    awaitingResponse: 'Waiting for response…',
+    awaitingHostResponse: 'Waiting for Host response…',
+    sendingAction: 'Sending…',
+    debugCtxLastRtt: 'Last response',
   },
 } as const;
 

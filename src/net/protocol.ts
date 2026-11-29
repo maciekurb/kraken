@@ -24,7 +24,7 @@ export type ClientToHostMessage =
 export type HostToClientMessage =
   | { type: 'JOIN_ACCEPTED'; playerId: string; stateVersion: number; view: PlayerView }
   | { type: 'JOIN_REJECTED'; reason: string }
-  | { type: 'STATE_SYNC'; stateVersion: number; view: PlayerView }
+  | { type: 'STATE_SYNC'; stateVersion: number; view: PlayerView; ackActionId?: string }
   | { type: 'KICKED'; reason: 'removed_by_host' }
   | { type: 'HOST_AWAKE'; stateVersion: number }
   | { type: 'ROOM_CLOSED' };

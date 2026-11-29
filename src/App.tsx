@@ -171,6 +171,7 @@ export const App: React.FC = () => {
           ) : (
             <HomeScreen
               connectionState={session.connectionState}
+              pendingRequest={session.pendingRequest}
               error={session.error}
               transportMode={session.transportMode}
               savedSession={session.savedSession}
@@ -207,6 +208,8 @@ export const App: React.FC = () => {
       ) : (
         <GameScreen
           view={session.view}
+          connectionState={session.connectionState}
+          pendingRequest={session.pendingRequest}
           hostActions={session.hostActions}
           playerActions={session.playerActions}
           onLeave={session.leaveRoom}

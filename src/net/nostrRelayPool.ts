@@ -19,7 +19,6 @@ export const DEFAULT_NOSTR_RELAYS = [
   'wss://relay.primal.net',
   'wss://relay.nostr.bg',
   'wss://relay.snort.social',
-  'wss://offchain.pub',
   'wss://nostr.mom',
   'wss://relay.nostr.net',
 ] as const;
@@ -97,17 +96,21 @@ interface RelaySlot {
   consecutiveFailures: number;
   cooldownUntil: number;
   rateLimitedUntil: number;
+  connectStartedAt: number;
+  probeStartedAt: number;
 }
 
 interface QueuedEvent {
   event: VerifiedEvent;
   coalesceKey?: string;
+  enqueuedAt: number;
   expiresAt: number;
   attempts: number;
 }
 
 interface InFlightEvent {
   item: QueuedEvent;
+  sentAt: number;
   ackTimer: ReturnType<typeof setTimeout>;
 }
 
@@ -151,7 +154,11 @@ function isPermanentRejection(reason: string): boolean {
     lower.includes('unsupported') ||
     lower.includes('invalid: kind') ||
     lower.includes('paid') ||
-    lower.includes('whitelist')
+    lower.includes('whitelist') ||
+    lower.includes('web of trust') ||
+    lower.includes('policy violated') ||
+    lower.includes('permission denied') ||
+    lower.includes('unauthorized')
   );
 }
 
@@ -227,6 +234,8 @@ export class NostrRelayPool {
       consecutiveFailures: 0,
       cooldownUntil: 0,
       rateLimitedUntil: 0,
+      connectStartedAt: 0,
+      probeStartedAt: 0,
     }));
   }
 
@@ -292,11 +301,13 @@ export class NostrRelayPool {
    */
   publish(event: VerifiedEvent, options: PublishOptions = {}): void {
     if (this.destroyed) return;
+    const now = Date.now();
     const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
     const item: QueuedEvent = {
       event,
       coalesceKey: options.coalesceKey,
-      expiresAt: Date.now() + ttlMs,
+      enqueuedAt: now,
+      expiresAt: now + ttlMs,
       attempts: 0,
     };
 
@@ -449,6 +460,7 @@ export class NostrRelayPool {
     this.closeSlotSocket(slot, 'reopen');
     slot.state = 'connecting';
     slot.subId = `ftk_${this.subCounter++}`;
+    slot.connectStartedAt = Date.now();
 
     logger.debug('NOSTR_POOL', 'Opening Nostr relay WebSocket', { url: slot.url });
 
@@ -659,6 +671,19 @@ export class NostrRelayPool {
       if (tracked) {
         clearTimeout(tracked.ackTimer);
         this.inFlight.delete(eventId);
+        const now = Date.now();
+        const ackMs = Math.max(0, now - tracked.sentAt);
+        const queueWaitMs = Math.max(0, tracked.sentAt - tracked.item.enqueuedAt);
+        const totalMs = Math.max(0, now - tracked.item.enqueuedAt);
+        const logFn = ackMs >= 1500 || totalMs >= 2000 ? logger.warn : logger.debug;
+        logFn('NOSTR_POOL', `Relay OK-ACK received (${ackMs}ms)`, {
+          url: slot.url,
+          eventId: eventId.slice(0, 12),
+          ackMs,
+          queueWaitMs,
+          totalMs,
+          attempt: tracked.item.attempts,
+        });
       }
       return;
     }
@@ -694,9 +719,11 @@ export class NostrRelayPool {
     slot.consecutiveFailures = 0;
     slot.cooldownUntil = 0;
 
-    logger.info('NOSTR_POOL', `Relay READY (${trigger})`, {
+    const responseTimeMs = slot.connectStartedAt ? Math.max(0, Date.now() - slot.connectStartedAt) : 0;
+    logger.info('NOSTR_POOL', `Relay READY (${trigger}, ${responseTimeMs}ms)`, {
       url: slot.url,
       readyCount: this.readyCount,
+      responseTimeMs,
     });
 
     if (this.verifying) {
@@ -726,6 +753,7 @@ export class NostrRelayPool {
     }
     const probeId = `probe_${this.subCounter++}`;
     slot.probeSubId = probeId;
+    slot.probeStartedAt = Date.now();
     const ok = this.safeSend(slot.ws, [
       'REQ',
       probeId,
@@ -764,10 +792,19 @@ export class NostrRelayPool {
       this.safeSend(slot.ws, ['CLOSE', probeId]);
     }
 
+    const probeMs = slot.probeStartedAt ? Math.max(0, Date.now() - slot.probeStartedAt) : 0;
     const wasVerifyingSlot = slot.state === 'verifying';
     if (wasVerifyingSlot) {
       slot.state = 'ready';
-      logger.debug('NOSTR_POOL', 'Relay passed wake-up EOSE probe', { url: slot.url });
+      logger.info('NOSTR_POOL', `Relay passed wake-up EOSE probe (${probeMs}ms)`, {
+        url: slot.url,
+        responseTimeMs: probeMs,
+      });
+    } else {
+      logger.debug('NOSTR_POOL', `Relay passed keep-alive EOSE probe (${probeMs}ms)`, {
+        url: slot.url,
+        responseTimeMs: probeMs,
+      });
     }
 
     if (this.verifying) {
@@ -890,14 +927,14 @@ export class NostrRelayPool {
     }
 
     this.lastDrainSentAt = now;
-    this.trackInFlight(item);
+    this.trackInFlight(item, now);
 
     if (this.outboundQueue.length > 0) {
       this.scheduleDrain();
     }
   }
 
-  private trackInFlight(item: QueuedEvent): void {
+  private trackInFlight(item: QueuedEvent, sentAt: number): void {
     const id = item.event.id;
     const prev = this.inFlight.get(id);
     if (prev) clearTimeout(prev.ackTimer);
@@ -913,16 +950,17 @@ export class NostrRelayPool {
         ) {
           return;
         }
-        logger.debug('NOSTR_POOL', 'No OK-ACK received — re-queuing event for retry', {
+        logger.warn('NOSTR_POOL', `No OK-ACK received after ${Date.now() - sentAt}ms — re-queuing event`, {
           id: id.slice(0, 12),
           attempt: item.attempts,
+          waitMs: Date.now() - sentAt,
         });
         this.outboundQueue.push(item);
         this.scheduleDrain();
       }
     }, this.ackTimeoutMs);
 
-    this.inFlight.set(id, { item, ackTimer });
+    this.inFlight.set(id, { item, sentAt, ackTimer });
   }
 
   private rememberSeenId(id: string): void {

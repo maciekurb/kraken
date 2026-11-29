@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { logger } from '../debug/logger';
 import type { VoyageMode } from '../engine/types';
 import { useI18n } from '../i18n/I18nContext';
+import type { PendingRequest } from '../net/gameSession';
 import type { ConnectionState, TransportMode } from '../net/protocol';
 import { loadLastPlayerName, type SavedSession } from '../net/sessionStore';
 import { CompassIcon, CultLeaderIcon, PirateIcon, SailorIcon } from '../components/icons/GameIcons';
@@ -9,6 +10,7 @@ import { APP_VERSION_LABEL } from '../version';
 
 interface HomeScreenProps {
   connectionState: ConnectionState;
+  pendingRequest: PendingRequest | null;
   error: string | null;
   transportMode: TransportMode;
   savedSession: SavedSession | null;
@@ -24,6 +26,7 @@ interface HomeScreenProps {
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   connectionState,
+  pendingRequest,
   error,
   transportMode,
   savedSession,
@@ -41,6 +44,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [name, setName] = useState<string>(() => loadLastPlayerName());
   const [roomCode, setRoomCode] = useState<string>(initialJoinCode);
   const [voyageMode, setVoyageMode] = useState<VoyageMode>('short');
+  const [activeSubmitSource, setActiveSubmitSource] = useState<'form' | 'resume' | null>(null);
+
+  const isAwaitingResponse =
+    connectionState === 'connecting' || pendingRequest?.kind === 'join';
+  const awaitingLabel =
+    connectionState === 'connecting' ? t('connConnecting') : t('awaitingHostResponse');
+
+  useEffect(() => {
+    if (!isAwaitingResponse) {
+      setActiveSubmitSource(null);
+    }
+  }, [isAwaitingResponse]);
 
   useEffect(() => {
     if (initialJoinCode) {
@@ -65,6 +80,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isAwaitingResponse) return;
     onClearError();
     if (!name.trim()) {
       logger.warn('UI', 'HomeScreen form submit ignored: empty player name', { mode });
@@ -76,6 +92,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         voyageMode,
         transportMode,
       });
+      setActiveSubmitSource('form');
       onHost(name.trim(), voyageMode);
     } else {
       if (!roomCode.trim()) {
@@ -87,6 +104,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         name: name.trim(),
         transportMode,
       });
+      setActiveSubmitSource('form');
       onJoin(roomCode.trim(), name.trim());
     }
   };
@@ -140,7 +158,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       )}
 
       {savedSession && (
-        <div className="parchment-card brass" data-testid="resume-session-card">
+        <div className="parchment-card brass" aria-busy={isAwaitingResponse} data-testid="resume-session-card">
           <div style={{ fontFamily: 'var(--font-display)', fontWeight: 700, marginBottom: '0.25rem' }}>
             {t('resumeTitle')}
           </div>
@@ -156,14 +174,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               type="button"
               className="btn btn-gold"
               style={{ flex: 1 }}
-              onClick={onResume}
+              disabled={isAwaitingResponse}
+              onClick={() => {
+                if (isAwaitingResponse) return;
+                setActiveSubmitSource('resume');
+                onResume();
+              }}
               data-testid="resume-session-btn"
             >
-              {t('resumeBtn')}
+              {isAwaitingResponse && activeSubmitSource === 'resume' ? (
+                <>
+                  <span className="btn-spinner" aria-hidden="true" />
+                  <span>{awaitingLabel}</span>
+                </>
+              ) : (
+                t('resumeBtn')
+              )}
             </button>
             <button
               type="button"
               className="btn btn-outline btn-sm"
+              disabled={isAwaitingResponse}
               onClick={onDiscardSaved}
             >
               {t('discardBtn')}
@@ -173,13 +204,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       )}
 
       {/* Host / Join Switcher */}
-      <div className="parchment-card">
+      <div className="parchment-card" aria-busy={isAwaitingResponse}>
         <div className="pill-tabs" role="tablist">
           <button
             type="button"
             role="tab"
             aria-selected={mode === 'host'}
             className={mode === 'host' ? 'active' : ''}
+            disabled={isAwaitingResponse}
             onClick={() => {
               setMode('host');
               onClearError();
@@ -193,6 +225,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             role="tab"
             aria-selected={mode === 'join'}
             className={mode === 'join' ? 'active' : ''}
+            disabled={isAwaitingResponse}
             onClick={() => {
               setMode('join');
               onClearError();
@@ -214,6 +247,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               placeholder={t('namePlaceholder')}
               value={name}
               onChange={(e) => setName(e.target.value)}
+              disabled={isAwaitingResponse}
               required
               data-testid="player-name-input"
             />
@@ -234,6 +268,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 placeholder={t('roomCodePlaceholder')}
                 value={roomCode}
                 onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+                disabled={isAwaitingResponse}
                 required
                 data-testid="room-code-input"
               />
@@ -247,6 +282,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   role="radio"
                   aria-checked={voyageMode === 'short'}
                   className={`action-tile ${voyageMode === 'short' ? 'selected' : ''}`}
+                  disabled={isAwaitingResponse}
                   onClick={() => setVoyageMode('short')}
                 >
                   <span>{t('voyageShort')}</span>
@@ -262,6 +298,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   role="radio"
                   aria-checked={voyageMode === 'long'}
                   className={`action-tile ${voyageMode === 'long' ? 'selected' : ''}`}
+                  disabled={isAwaitingResponse}
                   onClick={() => setVoyageMode('long')}
                 >
                   <span>{t('voyageLong')}</span>
@@ -280,17 +317,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             type="submit"
             className="btn btn-primary btn-block"
             disabled={
-              connectionState === 'connecting' ||
+              isAwaitingResponse ||
               !name.trim() ||
               (mode === 'join' && !roomCode.trim())
             }
             data-testid={mode === 'host' ? 'create-room-btn' : 'join-room-btn'}
           >
-            {connectionState === 'connecting'
-              ? t('connConnecting')
-              : mode === 'host'
-                ? t('createRoomBtn')
-                : t('joinRoomBtn')}
+            {isAwaitingResponse && activeSubmitSource !== 'resume' ? (
+              <>
+                <span className="btn-spinner" aria-hidden="true" />
+                <span>{awaitingLabel}</span>
+              </>
+            ) : mode === 'host' ? (
+              t('createRoomBtn')
+            ) : (
+              t('joinRoomBtn')
+            )}
           </button>
         </form>
       </div>

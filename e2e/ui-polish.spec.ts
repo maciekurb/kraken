@@ -210,3 +210,81 @@ test('Keep Screen Awake toggles ON/OFF without immediately reverting and re-acqu
   });
   expect(afterDisable).toEqual({ releaseCount: 1, released: true });
 });
+
+test('Blocks UI controls while awaiting delayed responses and logs response times', async ({
+  context,
+}) => {
+  const hostPage = await context.newPage();
+  await hostPage.goto('/?transport=local');
+  await hostPage.getByTestId('lang-en-btn').click();
+  await hostPage.getByTestId('player-name-input').fill('Alicja');
+  await hostPage.getByTestId('create-room-btn').click();
+  const roomCode = (await hostPage.getByTestId('lobby-room-code').textContent())?.trim() ?? '';
+  expect(roomCode).toHaveLength(4);
+
+  // Delayed client joins with 500ms simulated latency
+  const delayedClient = await context.newPage();
+  await delayedClient.goto(`/?transport=local&localDelayMs=500&join=${roomCode}`);
+  await delayedClient.getByTestId('lang-en-btn').click();
+  await delayedClient.getByTestId('player-name-input').fill('Bartek');
+  await delayedClient.getByTestId('join-room-btn').click();
+
+  // While awaiting JOIN_ACCEPTED, form controls and submit button must be blocked
+  await expect(delayedClient.getByTestId('join-room-btn')).toBeDisabled();
+  await expect(delayedClient.getByTestId('player-name-input')).toBeDisabled();
+  await expect(delayedClient.getByTestId('room-code-input')).toBeDisabled();
+  await expect(delayedClient.getByTestId('mode-host-tab')).toBeDisabled();
+  await expect(delayedClient.getByTestId('mode-join-tab')).toBeDisabled();
+
+  // Once Host responds, client lands in Lobby
+  await expect(delayedClient.getByTestId('lobby-room-code')).toHaveText(roomCode);
+
+  // Join 3 more fast players so we can start a 5-player voyage
+  for (const name of ['Celina', 'Dawid', 'Ewa']) {
+    const p = await context.newPage();
+    await p.goto(`/?transport=local&join=${roomCode}`);
+    await p.getByTestId('player-name-input').fill(name);
+    await p.getByTestId('join-room-btn').click();
+    await expect(p.getByTestId('lobby-room-code')).toHaveText(roomCode);
+  }
+
+  await expect(hostPage.getByTestId('lobby-crew-list')).toContainText('Ewa');
+  await hostPage.getByTestId('start-voyage-btn').click();
+
+  // Host makes Bartek (the delayed client) Captain and starts Cabin Search
+  await hostPage.getByTestId('nav-tab-crew').click();
+  await hostPage.getByTestId('captain-select').selectOption({ label: 'Bartek' });
+  await hostPage.getByTestId('trigger-cabin-search-btn').click();
+
+  // Bartek sees target choices -> clicks Alicja -> controls block while awaiting response
+  await expect(delayedClient.getByTestId('cabin-search-target-Alicja')).toBeEnabled();
+  await delayedClient.getByTestId('cabin-search-target-Alicja').click();
+
+  await expect(delayedClient.getByTestId('action-pending-banner')).toBeVisible();
+  await expect(delayedClient.getByTestId('cabin-search-target-Alicja')).toBeDisabled();
+  await expect(delayedClient.getByTestId('cabin-search-target-Celina')).toBeDisabled();
+
+  // Host responds -> reveal appears and Done button is enabled
+  const doneBtn = delayedClient.getByTestId('cabin-search-done-btn');
+  await expect(doneBtn).toBeVisible();
+  await expect(doneBtn).toBeEnabled();
+
+  // Click Done -> Done button blocks while awaiting response -> overlay closes
+  await doneBtn.click();
+  await expect(doneBtn).toBeDisabled();
+  await expect(delayedClient.getByTestId('action-pending-banner')).toBeVisible();
+  await expect(delayedClient.getByTestId('phase-overlay-cabin-search')).toHaveCount(0);
+
+  // Open Diagnostic Logs on delayed client and verify response times are logged
+  await delayedClient.getByTestId('open-settings-btn').click();
+  await delayedClient.getByTestId('open-logs-btn').click();
+  await expect(delayedClient.getByTestId('debug-last-response-time')).toContainText(/\d+ms/);
+
+  const logDump = await delayedClient.evaluate(() => {
+    const api = (window as unknown as { __FTK_LOGS__?: { dump: () => string } }).__FTK_LOGS__;
+    return api?.dump() ?? '';
+  });
+  expect(logDump).toMatch(/Join response received: JOIN_ACCEPTED \(handshake: \d+ms, total: \d+ms\)/);
+  expect(logDump).toMatch(/Action response received: cabin_search_select_target \(\d+ms\)/);
+  expect(logDump).toMatch(/Action response received: cabin_search_complete \(\d+ms\)/);
+});

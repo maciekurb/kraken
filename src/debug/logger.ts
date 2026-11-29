@@ -36,6 +36,7 @@ export interface DiagnosticContext {
   connectionState?: string;
   phase?: string | null;
   playerCount?: number;
+  lastResponseTimeMs?: number | null;
   error?: string | null;
 }
 
@@ -62,6 +63,8 @@ const REDACTED_KEYS = new Set([
   'myCabinSearches',
   'cabinSearchHistory',
   'knownConvertedIds',
+  'convertedTargetId',
+  'gunAllocations',
   'secretKey',
   'secretKeyHex',
   'hostSecretKey',

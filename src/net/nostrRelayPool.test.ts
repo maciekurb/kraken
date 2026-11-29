@@ -1,5 +1,6 @@
 import { finalizeEvent, generateSecretKey, type VerifiedEvent } from 'nostr-tools/pure';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearLogs, getLogEntries } from '../debug/logger';
 import {
   NOSTR_EPHEMERAL_KIND,
   NostrRelayPool,
@@ -150,6 +151,13 @@ describe('NostrRelayPool', () => {
     expect(r1.closed).toBe(true);
     expect(socketsByUrl.has('wss://backup.test')).toBe(true);
 
+    // r2 rejecting with Web of Trust policy violation must also be blocked & closed immediately
+    const ev2 = makeSignedEvent('r2:second');
+    pool.publish(ev2);
+    vi.advanceTimersByTime(10);
+    r2.receive(['OK', ev2.id, false, 'Policy violated and pubkey is not in our web of trust.']);
+    expect(r2.closed).toBe(true);
+
     pool.destroy();
   });
 
@@ -242,6 +250,46 @@ describe('NostrRelayPool', () => {
     const published = ws.sent.filter((f) => f[0] === 'EVENT');
     expect(published).toHaveLength(1);
     expect((published[0][1] as VerifiedEvent).content).toBe('e2:v3');
+
+    pool.destroy();
+  });
+
+  it('logs relay connect and OK-ACK response times accurately', () => {
+    clearLogs();
+    const sockets: FakeWebSocket[] = [];
+    const pool = new NostrRelayPool({
+      relayUrls: ['wss://r1.test'],
+      targetActiveCount: 1,
+      staggerMs: 0,
+      webSocketFactory: (url) => {
+        const ws = new FakeWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+      onEvent: () => {},
+    });
+
+    pool.connect([{ kinds: [NOSTR_EPHEMERAL_KIND], '#t': ['roomtag123'] }]);
+    vi.advanceTimersByTime(180);
+    const ws = sockets[0];
+    ws.open();
+    vi.advanceTimersByTime(70);
+    ws.receive(['EOSE', ws.sent[0][1]]);
+
+    const ev = makeSignedEvent('e2:action');
+    pool.publish(ev);
+    vi.advanceTimersByTime(0);
+    vi.advanceTimersByTime(240);
+    ws.receive(['OK', ev.id, true, '']);
+
+    const entries = getLogEntries();
+    const readyLog = entries.find((e) => e.scope === 'NOSTR_POOL' && e.message.includes('Relay READY'));
+    expect(readyLog?.message).toContain('250ms');
+    expect((readyLog?.data as { responseTimeMs?: number })?.responseTimeMs).toBe(250);
+
+    const okLog = entries.find((e) => e.scope === 'NOSTR_POOL' && e.message.includes('Relay OK-ACK received'));
+    expect(okLog?.message).toContain('240ms');
+    expect((okLog?.data as { ackMs?: number })?.ackMs).toBe(240);
 
     pool.destroy();
   });

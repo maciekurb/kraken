@@ -127,10 +127,14 @@ export class NostrHostTransport implements HostTransport {
       hostPubkeyPrefix: this.hostPubkey.slice(0, 12),
     });
 
+    const cipherStartAt = Date.now();
     void createRoomCipher(this.roomCode, this.testConfig.pbkdf2Iterations)
       .then((cipher) => {
         if (this.destroyed || !this.hostPubkey) return;
         this.cipher = cipher;
+        logger.debug('NOSTR_HOST', `Host room cipher derived (${Date.now() - cipherStartAt}ms)`, {
+          responseTimeMs: Date.now() - cipherStartAt,
+        });
 
         const nowSec = Math.floor(Date.now() / 1000);
         const filters: NostrFilter[] = [
@@ -285,21 +289,22 @@ export class NostrHostTransport implements HostTransport {
       this.latestStateVersion = Math.max(this.latestStateVersion, msg.stateVersion);
     }
 
-    // Skip redundant STATE_SYNC if the projected PlayerView for this peer hasn't changed
+    // Skip redundant STATE_SYNC if neither the projected PlayerView nor ackActionId changed
     if (msg.type === 'STATE_SYNC') {
-      const digest = JSON.stringify(msg.view);
+      const digest = JSON.stringify([msg.view, msg.ackActionId ?? null]);
       if (this.lastSentSyncDigest.get(peerPubkey) === digest) {
         return;
       }
       this.lastSentSyncDigest.set(peerPubkey, digest);
     } else if (msg.type === 'JOIN_ACCEPTED') {
-      this.lastSentSyncDigest.set(peerPubkey, JSON.stringify(msg.view));
+      this.lastSentSyncDigest.set(peerPubkey, JSON.stringify([msg.view, null]));
     }
 
     const cipher = this.cipher;
     const secretKey = this.secretKey;
     const hostPubkey = this.hostPubkey;
     const pool = this.pool;
+    const encryptStartAt = Date.now();
 
     void this.getOrCreatePeerCipher(peerPubkey)
       .then((peerCipher) =>
@@ -322,6 +327,13 @@ export class NostrHostTransport implements HostTransport {
           },
           secretKey
         );
+        const encryptMs = Math.max(0, Date.now() - encryptStartAt);
+        if (encryptMs >= 300) {
+          logger.warn('NOSTR_HOST', `Slow host encrypt/sign (${encryptMs}ms)`, {
+            type: msg.type,
+            encryptMs,
+          });
+        }
         pool.publish(signed, {
           coalesceKey: msg.type === 'STATE_SYNC' ? `sync:${peerPubkey}` : undefined,
         });
@@ -470,10 +482,14 @@ export class NostrClientTransport implements ClientTransport {
 
     callbacks.onStateChange('connecting');
 
+    const cipherStartAt = Date.now();
     void createRoomCipher(this.roomCode, this.testConfig.pbkdf2Iterations)
       .then((cipher) => {
         if (this.destroyed || !this.clientPubkey) return;
         this.cipher = cipher;
+        logger.debug('NOSTR_CLIENT', `Client room cipher derived (${Date.now() - cipherStartAt}ms)`, {
+          responseTimeMs: Date.now() - cipherStartAt,
+        });
 
         if (this.hostPubkey && this.secretKey) {
           this.hostPeerCipher = cipher.derivePeerCipher(this.secretKey, this.hostPubkey);
@@ -665,6 +681,7 @@ export class NostrClientTransport implements ClientTransport {
     }
 
     this.lastSentAt = Date.now();
+    const encryptStartAt = Date.now();
 
     const encryptPromise = pinnedHost
       ? this.getOrCreateHostCipher(pinnedHost).then((peerCipher) =>
@@ -694,6 +711,13 @@ export class NostrClientTransport implements ClientTransport {
           },
           secretKey
         );
+        const encryptMs = Math.max(0, Date.now() - encryptStartAt);
+        if (encryptMs >= 300) {
+          logger.warn('NOSTR_CLIENT', `Slow client encrypt/sign (${encryptMs}ms)`, {
+            type: msg.type,
+            encryptMs,
+          });
+        }
         pool.publish(signed, {
           coalesceKey:
             msg.type === 'HEARTBEAT'

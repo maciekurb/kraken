@@ -44,6 +44,8 @@ describe('Diagnostic Logger', () => {
       playerName: 'Alice',
       currentFaction: 'cult_leader',
       originalFaction: 'pirate',
+      convertedTargetId: 'p4',
+      gunAllocations: { p1: 3 },
       secretKeyHex: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
       nested: {
         seenCurrentFaction: 'sailor',
@@ -58,6 +60,8 @@ describe('Diagnostic Logger', () => {
     expect(formatted).not.toContain('cult_leader');
     expect(formatted).not.toContain('pirate');
     expect(formatted).not.toContain('sailor');
+    expect(formatted).not.toContain('"p4"');
+    expect(formatted).not.toContain('"p1":3');
     expect(formatted).not.toContain('deadbeef');
     expect(formatted).not.toContain('super-secret');
     expect(formatted).toContain('[REDACTED]');

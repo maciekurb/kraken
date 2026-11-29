@@ -4,7 +4,8 @@ import { logger } from '../debug/logger';
 import { getMutinyThreshold, getOffDutyCount } from '../engine/rules';
 import type { PlayerView, PublicEventLogEntry, PublicFactionGroup, RitualType } from '../engine/types';
 import { useI18n } from '../i18n/I18nContext';
-import type { HostActions, PlayerActions } from '../net/gameSession';
+import type { HostActions, PendingRequest, PlayerActions } from '../net/gameSession';
+import type { ConnectionState } from '../net/protocol';
 import {
   CabinSearchHexIcon,
   CompassIcon,
@@ -22,6 +23,8 @@ import { getPublicGroupLabel, getRitualLabel, PhaseOverlays } from '../component
 
 interface GameScreenProps {
   view: PlayerView;
+  connectionState: ConnectionState;
+  pendingRequest: PendingRequest | null;
   hostActions: HostActions;
   playerActions: PlayerActions;
   onLeave: () => void;
@@ -36,6 +39,8 @@ type PendingConfirm =
 
 export const GameScreen: React.FC<GameScreenProps> = ({
   view,
+  connectionState,
+  pendingRequest,
   hostActions,
   playerActions,
   onLeave,
@@ -103,6 +108,15 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   return (
     <>
       <main className="main-content">
+        {connectionState !== 'connected' && (
+          <div className="notice-box gold small-text pending-response-banner" role="status" data-testid="game-conn-status">
+            <span className="btn-spinner" aria-hidden="true" />
+            <span>
+              {connectionState === 'reconnecting' ? t('connReconnecting') : t('connConnecting')}
+            </span>
+          </div>
+        )}
+
         {/* Quick Rules Strip (room code lives in the top bar) */}
         <div className="quick-rules-strip">
           <span>{t('mutinyThresholdLabel', { count: mutinyGuns })}</span>
@@ -515,6 +529,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       {/* Active Synced P2P Phase Overlays (portaled to document.body) */}
       <PhaseOverlays
         view={view}
+        pendingRequest={pendingRequest}
         hostActions={hostActions}
         playerActions={playerActions}
       />

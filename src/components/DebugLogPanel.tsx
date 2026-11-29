@@ -136,6 +136,11 @@ export const DebugLogPanel: React.FC<DebugLogPanelProps> = ({ open, onClose }) =
           <span>
             <strong>{t('debugCtxRoom')}:</strong> {ctx.roomCode ?? '—'}
           </span>
+          {typeof ctx.lastResponseTimeMs === 'number' && (
+            <span style={{ gridColumn: '1 / -1' }} data-testid="debug-last-response-time">
+              <strong>{t('debugCtxLastRtt')}:</strong> {ctx.lastResponseTimeMs}ms
+            </span>
+          )}
           {ctx.relaysSummary && (
             <span style={{ gridColumn: '1 / -1', wordBreak: 'break-all' }}>
               <strong>Relays:</strong> {ctx.relaysSummary}

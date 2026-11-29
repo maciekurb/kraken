@@ -110,6 +110,39 @@ textarea {
   }
 }
 
+@keyframes btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.btn-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  flex-shrink: 0;
+  animation: btn-spin 0.75s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner {
+    animation-duration: 1.8s;
+  }
+}
+
+.pending-response-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-family: var(--font-display);
+  font-weight: 700;
+  margin-top: 0;
+}
+
 @keyframes seal-glow {
   0%, 100% {
     box-shadow:
@@ -569,6 +602,12 @@ textarea {
 .field select:focus {
   border-color: var(--brass-gold);
   box-shadow: var(--focus-ring);
+}
+
+.field input:disabled,
+.field select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .room-code-input {
@@ -1136,12 +1175,17 @@ textarea {
 .crew-row.selectable {
   cursor: pointer;
   min-height: 48px;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color 0.15s, background 0.15s, opacity 0.15s;
 }
 
-.crew-row.selectable:hover {
+.crew-row.selectable:hover:not(:disabled) {
   border-color: var(--crimson-banner);
   background: var(--surface-hover);
+}
+
+.crew-row.selectable:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .crew-row.selected {
@@ -1228,12 +1272,17 @@ textarea {
   transition: transform 0.12s ease, border-color 0.15s;
 }
 
-.flogging-card-btn:hover {
+.flogging-card-btn:hover:not(:disabled) {
   border-color: var(--brass-light);
 }
 
-.flogging-card-btn:active {
+.flogging-card-btn:active:not(:disabled) {
   transform: scale(0.97);
+}
+
+.flogging-card-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .gun-stepper {
@@ -1399,6 +1448,11 @@ textarea {
   background: var(--crimson-banner);
   color: #f8f0df;
   border-color: var(--crimson-deep);
+}
+
+.pill-tabs button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .aid-tabs-scroll {

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { PlayerView, PublicFactionGroup, RitualType } from '../../engine/types';
 import { useI18n } from '../../i18n/I18nContext';
-import type { HostActions, PlayerActions } from '../../net/gameSession';
+import type { HostActions, PendingRequest, PlayerActions } from '../../net/gameSession';
 import { OverlayPortal } from '../OverlayPortal';
 import {
   CabinSearchHexIcon,
@@ -16,6 +16,7 @@ import { getFactionLabel } from '../SecretRoleCard';
 
 interface PhaseOverlaysProps {
   view: PlayerView;
+  pendingRequest: PendingRequest | null;
   hostActions: HostActions;
   playerActions: PlayerActions;
 }
@@ -40,18 +41,21 @@ export function getRitualLabel(
 
 export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
   view,
+  pendingRequest,
   hostActions,
   playerActions,
 }) => {
   const { t } = useI18n();
   const phase = view.activePhase;
+  const isPendingAction = pendingRequest?.kind === 'action';
 
-  // Local state for cult ritual interactive widgets
+  // Local state for cult ritual interactive widgets & tapped choice visual indicator
   const [selectedTarget, setSelectedTarget] = useState<string>('');
   const [gunAlloc, setGunAlloc] = useState<Record<string, number>>({});
   const [cmdCaptain, setCmdCaptain] = useState<string>('');
   const [cmdLieutenant, setCmdLieutenant] = useState<string>('');
   const [cmdNavigator, setCmdNavigator] = useState<string>('');
+  const [pendingChoiceKey, setPendingChoiceKey] = useState<string | null>(null);
 
   // Reset local interactive state whenever the active phase or step changes
   const phaseKey = phase
@@ -61,6 +65,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
   useEffect(() => {
     setSelectedTarget('');
     setGunAlloc({});
+    setPendingChoiceKey(null);
     if (phase?.type === 'cult_ritual' && phase.step === 'select_command') {
       const alive = view.players.filter((p) => p.alive);
       const cap =
@@ -74,7 +79,35 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
     }
   }, [phaseKey]);
 
+  useEffect(() => {
+    if (!isPendingAction) {
+      setPendingChoiceKey(null);
+    }
+  }, [isPendingAction]);
+
   if (!phase) return null;
+
+  const pendingBanner = isPendingAction ? (
+    <div
+      className="notice-box gold small-text pending-response-banner"
+      role="status"
+      aria-live="polite"
+      data-testid="action-pending-banner"
+    >
+      <span className="btn-spinner" aria-hidden="true" />
+      <span>{t('awaitingResponse')}</span>
+    </div>
+  ) : null;
+
+  const renderBtnLabel = (idleLabel: string) =>
+    isPendingAction ? (
+      <>
+        <span className="btn-spinner" aria-hidden="true" />
+        <span>{t('sendingAction')}</span>
+      </>
+    ) : (
+      idleLabel
+    );
 
   // ============================================================================
   // 1. CABIN SEARCH
@@ -93,27 +126,37 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
           <h3>{t('phaseCabinSearchTitle')}</h3>
           <CabinSearchHexIcon size={32} />
         </div>
+        {pendingBanner}
 
           {phase.step === 'select_target' && (
             <>
               {phase.canAct ? (
-                <div>
+                <div aria-busy={isPendingAction}>
                   <p className="small-text" style={{ marginTop: 0 }}>
                     {t('selectTargetPrompt', { captain: phase.captainName })}
                   </p>
-                  {aliveTargets.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className="crew-row selectable"
-                      style={{ width: '100%', textAlign: 'left' }}
-                      onClick={() => playerActions.cabinSearchSelectTarget(p.id)}
-                      data-testid={`cabin-search-target-${p.name}`}
-                    >
-                      <strong>{p.name}</strong>
-                      <span className="badge badge-searched">{t('actionCabinSearch')}</span>
-                    </button>
-                  ))}
+                  {aliveTargets.map((p) => {
+                    const isPicked = isPendingAction && pendingChoiceKey === `cabin:${p.id}`;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`crew-row selectable ${isPicked ? 'selected' : ''}`}
+                        style={{ width: '100%', textAlign: 'left' }}
+                        disabled={isPendingAction}
+                        onClick={() => {
+                          setPendingChoiceKey(`cabin:${p.id}`);
+                          playerActions.cabinSearchSelectTarget(p.id);
+                        }}
+                        data-testid={`cabin-search-target-${p.name}`}
+                      >
+                        <strong>{p.name}</strong>
+                        <span className="badge badge-searched">
+                          {isPicked ? <span className="btn-spinner" aria-hidden="true" /> : t('actionCabinSearch')}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="center muted">{t('waitingForCaptain', { captain: phase.captainName })}</p>
@@ -122,7 +165,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
           )}
 
           {phase.step === 'reveal' && (
-            <div>
+            <div aria-busy={isPendingAction}>
               {phase.reveal ? (
                 <div className="parchment-card brass center" data-testid="cabin-search-secret-reveal">
                   <div className="notice-box ocean small-text" style={{ textAlign: 'left' }}>
@@ -153,10 +196,11 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                   <button
                     type="button"
                     className="btn btn-primary btn-block"
+                    disabled={isPendingAction}
                     onClick={playerActions.cabinSearchComplete}
                     data-testid="cabin-search-done-btn"
                   >
-                    {t('confirmDone')}
+                    {renderBtnLabel(t('confirmDone'))}
                   </button>
                 </div>
               ) : (
@@ -166,6 +210,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                     <button
                       type="button"
                       className="btn btn-outline btn-sm"
+                      disabled={isPendingAction}
                       onClick={playerActions.cabinSearchComplete}
                     >
                       {t('forceAdvanceBtn')}
@@ -181,6 +226,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
               type="button"
               className="btn btn-outline btn-block btn-sm"
               style={{ marginTop: '0.6rem' }}
+              disabled={isPendingAction}
               onClick={hostActions.cancelActivePhase}
             >
               {t('cancelAction')}
@@ -207,27 +253,37 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
           <h3>{t('phaseFloggingTitle')}</h3>
           <FloggingHexIcon size={32} />
         </div>
+        {pendingBanner}
 
           {phase.step === 'select_target' && (
             <>
               {phase.canAct ? (
-                <div>
+                <div aria-busy={isPendingAction}>
                   <p className="small-text" style={{ marginTop: 0 }}>
                     {t('selectTargetPrompt', { captain: phase.captainName })}
                   </p>
-                  {aliveTargets.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className="crew-row selectable"
-                      style={{ width: '100%', textAlign: 'left' }}
-                      onClick={() => playerActions.floggingSelectTarget(p.id)}
-                      data-testid={`flogging-target-${p.name}`}
-                    >
-                      <strong>{p.name}</strong>
-                      <span className="badge badge-flogged">{t('actionFlogging')}</span>
-                    </button>
-                  ))}
+                  {aliveTargets.map((p) => {
+                    const isPicked = isPendingAction && pendingChoiceKey === `flog:${p.id}`;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`crew-row selectable ${isPicked ? 'selected' : ''}`}
+                        style={{ width: '100%', textAlign: 'left' }}
+                        disabled={isPendingAction}
+                        onClick={() => {
+                          setPendingChoiceKey(`flog:${p.id}`);
+                          playerActions.floggingSelectTarget(p.id);
+                        }}
+                        data-testid={`flogging-target-${p.name}`}
+                      >
+                        <strong>{p.name}</strong>
+                        <span className="badge badge-flogged">
+                          {isPicked ? <span className="btn-spinner" aria-hidden="true" /> : t('actionFlogging')}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="center muted">{t('waitingForCaptain', { captain: phase.captainName })}</p>
@@ -236,7 +292,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
           )}
 
           {phase.step === 'pick_card' && (
-            <div>
+            <div aria-busy={isPendingAction}>
               {phase.canAct ? (
                 <div className="center">
                   <p className="small-text">
@@ -246,20 +302,36 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                     <button
                       type="button"
                       className="flogging-card-btn"
-                      onClick={() => playerActions.floggingPickCard(0)}
+                      disabled={isPendingAction}
+                      onClick={() => {
+                        setPendingChoiceKey('flog-card:0');
+                        playerActions.floggingPickCard(0);
+                      }}
                       data-testid="flogging-card-0"
                     >
                       <WaxSealIcon size={40} />
-                      <span>{t('floggingCardLabel', { num: 1 })}</span>
+                      <span>
+                        {isPendingAction && pendingChoiceKey === 'flog-card:0'
+                          ? t('sendingAction')
+                          : t('floggingCardLabel', { num: 1 })}
+                      </span>
                     </button>
                     <button
                       type="button"
                       className="flogging-card-btn"
-                      onClick={() => playerActions.floggingPickCard(1)}
+                      disabled={isPendingAction}
+                      onClick={() => {
+                        setPendingChoiceKey('flog-card:1');
+                        playerActions.floggingPickCard(1);
+                      }}
                       data-testid="flogging-card-1"
                     >
                       <WaxSealIcon size={40} />
-                      <span>{t('floggingCardLabel', { num: 2 })}</span>
+                      <span>
+                        {isPendingAction && pendingChoiceKey === 'flog-card:1'
+                          ? t('sendingAction')
+                          : t('floggingCardLabel', { num: 2 })}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -275,7 +347,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
           )}
 
           {phase.step === 'revealed' && phase.revealedNotFaction && (
-            <div className="parchment-card brass center" data-testid="flogging-revealed-box">
+            <div className="parchment-card brass center" aria-busy={isPendingAction} data-testid="flogging-revealed-box">
               <div
                 style={{
                   fontFamily: 'var(--font-display)',
@@ -303,10 +375,11 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                 <button
                   type="button"
                   className="btn btn-primary btn-block"
+                  disabled={isPendingAction}
                   onClick={playerActions.floggingComplete}
                   data-testid="flogging-done-btn"
                 >
-                  {t('confirmDone')}
+                  {renderBtnLabel(t('confirmDone'))}
                 </button>
               )}
             </div>
@@ -317,6 +390,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
               type="button"
               className="btn btn-outline btn-block btn-sm"
               style={{ marginTop: '0.6rem' }}
+              disabled={isPendingAction}
               onClick={hostActions.cancelActivePhase}
             >
               {t('cancelAction')}
@@ -345,24 +419,34 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
           <h3>{t('phaseCutTongueTitle')}</h3>
           <CutTongueHexIcon size={32} />
         </div>
+        {pendingBanner}
           <p className="small-text muted" style={{ marginTop: 0 }}>
             {t('cutTongueHint')}
           </p>
           {phase.canAct ? (
-            <div>
-              {aliveTargets.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className="crew-row selectable"
-                  style={{ width: '100%', textAlign: 'left' }}
-                  onClick={() => playerActions.cutTongueSelectTarget(p.id)}
-                  data-testid={`cut-tongue-target-${p.name}`}
-                >
-                  <strong>{p.name}</strong>
-                  <span className="badge badge-tongue">{t('actionCutTongue')}</span>
-                </button>
-              ))}
+            <div aria-busy={isPendingAction}>
+              {aliveTargets.map((p) => {
+                const isPicked = isPendingAction && pendingChoiceKey === `tongue:${p.id}`;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`crew-row selectable ${isPicked ? 'selected' : ''}`}
+                    style={{ width: '100%', textAlign: 'left' }}
+                    disabled={isPendingAction}
+                    onClick={() => {
+                      setPendingChoiceKey(`tongue:${p.id}`);
+                      playerActions.cutTongueSelectTarget(p.id);
+                    }}
+                    data-testid={`cut-tongue-target-${p.name}`}
+                  >
+                    <strong>{p.name}</strong>
+                    <span className="badge badge-tongue">
+                      {isPicked ? <span className="btn-spinner" aria-hidden="true" /> : t('actionCutTongue')}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           ) : (
             <p className="center muted">{t('waitingForCaptain', { captain: phase.captainName })}</p>
@@ -372,6 +456,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
               type="button"
               className="btn btn-outline btn-block btn-sm"
               style={{ marginTop: '0.6rem' }}
+              disabled={isPendingAction}
               onClick={hostActions.cancelActivePhase}
             >
               {t('cancelAction')}
@@ -398,25 +483,35 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
           <h3>{t('phaseFeedKrakenTitle')}</h3>
           <FeedKrakenHexIcon size={32} />
         </div>
+        {pendingBanner}
 
           {phase.step === 'select_target' && (
             <>
               <div className="notice-box small-text">{t('feedKrakenWarning')}</div>
               {phase.canAct ? (
-                <div>
-                  {aliveTargets.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className="crew-row selectable"
-                      style={{ width: '100%', textAlign: 'left' }}
-                      onClick={() => playerActions.feedKrakenSelectTarget(p.id)}
-                      data-testid={`feed-kraken-target-${p.name}`}
-                    >
-                      <strong>{p.name}</strong>
-                      <span className="badge badge-eliminated">{t('actionFeedKraken')}</span>
-                    </button>
-                  ))}
+                <div aria-busy={isPendingAction}>
+                  {aliveTargets.map((p) => {
+                    const isPicked = isPendingAction && pendingChoiceKey === `kraken:${p.id}`;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`crew-row selectable ${isPicked ? 'selected' : ''}`}
+                        style={{ width: '100%', textAlign: 'left' }}
+                        disabled={isPendingAction}
+                        onClick={() => {
+                          setPendingChoiceKey(`kraken:${p.id}`);
+                          playerActions.feedKrakenSelectTarget(p.id);
+                        }}
+                        data-testid={`feed-kraken-target-${p.name}`}
+                      >
+                        <strong>{p.name}</strong>
+                        <span className="badge badge-eliminated">
+                          {isPicked ? <span className="btn-spinner" aria-hidden="true" /> : t('actionFeedKraken')}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="center muted">{t('waitingForCaptain', { captain: phase.captainName })}</p>
@@ -426,6 +521,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                   type="button"
                   className="btn btn-outline btn-block btn-sm"
                   style={{ marginTop: '0.6rem' }}
+                  disabled={isPendingAction}
                   onClick={hostActions.cancelActivePhase}
                 >
                   {t('cancelAction')}
@@ -435,7 +531,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
           )}
 
           {phase.step === 'survived_notice' && (
-            <div className="parchment-card center" data-testid="feed-kraken-survived">
+            <div className="parchment-card center" aria-busy={isPendingAction} data-testid="feed-kraken-survived">
               <FeedKrakenHexIcon size={64} />
               <h3 style={{ fontFamily: 'var(--font-display)', margin: '0.5rem 0 0.35rem' }}>
                 {t('feedKrakenSurvivedTitle')}
@@ -445,10 +541,11 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                 <button
                   type="button"
                   className="btn btn-primary btn-block"
+                  disabled={isPendingAction}
                   onClick={playerActions.feedKrakenDismiss}
                   data-testid="feed-kraken-dismiss-btn"
                 >
-                  {t('confirmDone')}
+                  {renderBtnLabel(t('confirmDone'))}
                 </button>
               )}
             </div>
@@ -490,6 +587,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
         <h3>{ritualTitle}</h3>
         <RitualIcon ritual={phase.ritualType} size={34} />
       </div>
+      {pendingBanner}
 
         {/* STEP A: Enlightenment Command Team Selection (Host) */}
         {phase.step === 'select_command' && (
@@ -608,7 +706,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                 )}
               </div>
             ) : (
-              <div>
+              <div aria-busy={isPendingAction}>
                 {/* CONVERSION ACTING */}
                 {phase.ritualType === 'conversion' && (
                   <div>
@@ -636,6 +734,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                             type="button"
                             className={`crew-row selectable ${selectedTarget === pid ? 'selected' : ''}`}
                             style={{ width: '100%', textAlign: 'left' }}
+                            disabled={isPendingAction}
                             onClick={() => setSelectedTarget(pid)}
                             data-testid={`ritual-target-${p.name}`}
                           >
@@ -649,7 +748,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                     <button
                       type="button"
                       className="btn btn-cult btn-block"
-                      disabled={phase.selectableTargetIds.length > 0 && !selectedTarget}
+                      disabled={isPendingAction || (phase.selectableTargetIds.length > 0 && !selectedTarget)}
                       onClick={() =>
                         playerActions.submitRitual({
                           convertedTargetId: selectedTarget || undefined,
@@ -657,7 +756,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                       }
                       data-testid="ritual-submit-btn"
                     >
-                      {t('convSubmitBtn')}
+                      {renderBtnLabel(t('convSubmitBtn'))}
                     </button>
                   </div>
                 )}
@@ -694,7 +793,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                             <div className="gun-stepper">
                               <button
                                 type="button"
-                                disabled={count <= 0}
+                                disabled={isPendingAction || count <= 0}
                                 onClick={() => adjustGun(pid, -1)}
                                 data-testid={`gun-minus-${p.name}`}
                               >
@@ -703,7 +802,7 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                               <span data-testid={`gun-count-${p.name}`}>{count}</span>
                               <button
                                 type="button"
-                                disabled={gunsLeft <= 0}
+                                disabled={isPendingAction || gunsLeft <= 0}
                                 onClick={() => adjustGun(pid, 1)}
                                 data-testid={`gun-plus-${p.name}`}
                               >
@@ -718,11 +817,11 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                     <button
                       type="button"
                       className="btn btn-cult btn-block"
-                      disabled={gunsLeft !== 0}
+                      disabled={isPendingAction || gunsLeft !== 0}
                       onClick={() => playerActions.submitRitual({ gunAllocations: gunAlloc })}
                       data-testid="ritual-submit-btn"
                     >
-                      {t('convSubmitBtn')}
+                      {renderBtnLabel(t('convSubmitBtn'))}
                     </button>
                   </div>
                 )}
@@ -799,10 +898,11 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                       type="button"
                       className="btn btn-cult btn-block"
                       style={{ marginTop: '0.65rem' }}
+                      disabled={isPendingAction}
                       onClick={() => playerActions.submitRitual({})}
                       data-testid="ritual-submit-btn"
                     >
-                      {t('convSubmitBtn')}
+                      {renderBtnLabel(t('convSubmitBtn'))}
                     </button>
                   </div>
                 )}
@@ -916,10 +1016,11 @@ export const PhaseOverlays: React.FC<PhaseOverlaysProps> = ({
                 type="button"
                 className="btn btn-primary btn-block"
                 style={{ marginTop: '0.75rem' }}
+                disabled={isPendingAction}
                 onClick={playerActions.acknowledgeRitual}
                 data-testid="ritual-ack-btn"
               >
-                {t('ritualAckBtn')}
+                {renderBtnLabel(t('ritualAckBtn'))}
               </button>
             ) : (
               <div className="stack-sm" style={{ marginTop: '0.65rem' }}>

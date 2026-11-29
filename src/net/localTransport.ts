@@ -24,6 +24,18 @@ function channelName(roomCode: string): string {
   return `ftk-local-room-${normalizeRoomCode(roomCode)}`;
 }
 
+function resolveLocalDelayMs(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = new URLSearchParams(window.location.search).get('localDelayMs');
+    if (!raw) return 0;
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 10_000) : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * Same-browser multi-tab BroadcastChannel transport.
  * Activated via `?transport=local` for offline demos and automated multi-player Playwright E2E tests.
@@ -139,15 +151,25 @@ export class LocalClientTransport implements ClientTransport {
   }
 
   send(msg: ClientToHostMessage): void {
+    const delayMs = resolveLocalDelayMs();
     logger.debug('LOCAL_NET', 'Client sending c2h message', {
       from: this.clientKey,
       type: msg.type,
+      ...(delayMs > 0 ? { simulatedDelayMs: delayMs } : {}),
     });
-    this.channel?.postMessage({
+    const payload: WireEnvelope = {
       dir: 'c2h',
       from: this.clientKey,
       msg,
-    } satisfies WireEnvelope);
+    };
+    if (delayMs > 0) {
+      const ch = this.channel;
+      setTimeout(() => {
+        ch?.postMessage(payload);
+      }, delayMs);
+    } else {
+      this.channel?.postMessage(payload);
+    }
   }
 
   reconnect(): void {

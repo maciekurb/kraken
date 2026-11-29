@@ -224,6 +224,17 @@ describe('NostrHostTransport & NostrClientTransport E2EE Flow', () => {
     await waitFor(() => hostReceived.some((r) => r.msg.type === 'ACTION'));
     const alicePeerKey = hostReceived.find((r) => r.msg.type === 'JOIN')!.peerKey;
 
+    // Host sends STATE_SYNC with ackActionId even when view is identical to JOIN_ACCEPTED -> NOT suppressed
+    host.sendToPeer(alicePeerKey, {
+      type: 'STATE_SYNC',
+      stateVersion: 2,
+      view: aliceView,
+      ackActionId: 'act-1',
+    });
+    await waitFor(() =>
+      aliceReceived.some((m) => m.type === 'STATE_SYNC' && m.ackActionId === 'act-1')
+    );
+
     // Host kicks Alice -> Alice receives KICKED and host forgets Alice
     host.sendToPeer(alicePeerKey, { type: 'KICKED', reason: 'removed_by_host' });
     host.forgetPeer(alicePeerKey);

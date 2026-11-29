@@ -66,6 +66,48 @@ import {
 import type { ClientTransport, HostTransport } from './transport';
 
 const MAX_PROCESSED_ACTION_IDS = 64;
+export const ACTION_RETRY_DELAYS_MS = [4000, 8000] as const;
+export const ACTION_TIMEOUT_MS = 12_000;
+export const SLOW_ACTION_RESPONSE_MS = 2000;
+export const SLOW_JOIN_RESPONSE_MS = 3000;
+
+export interface PendingRequest {
+  kind: 'join' | 'action';
+  actionType?: ClientAction['type'];
+  actionId?: string;
+  startedAt: number;
+}
+
+export function getPhaseSignature(view: PlayerView | null): string {
+  if (!view) return 'none';
+  if (!view.activePhase) return `${view.phase}:none`;
+  if (view.activePhase.type === 'cult_ritual') {
+    return `${view.phase}:${view.activePhase.type}:${view.activePhase.ritualType}:${view.activePhase.step}`;
+  }
+  return `${view.phase}:${view.activePhase.type}:${view.activePhase.step}`;
+}
+
+export function isActionSatisfiedByView(
+  actionType: ClientAction['type'],
+  phaseSignatureBefore: string,
+  nextView: PlayerView
+): boolean {
+  if (actionType === 'ritual_submit') {
+    return (
+      nextView.activePhase?.type !== 'cult_ritual' ||
+      nextView.activePhase.step !== 'acting' ||
+      nextView.activePhase.hasSubmitted
+    );
+  }
+  if (actionType === 'ritual_acknowledge') {
+    return (
+      nextView.activePhase?.type !== 'cult_ritual' ||
+      nextView.activePhase.step !== 'result' ||
+      nextView.activePhase.hasAcknowledged
+    );
+  }
+  return getPhaseSignature(nextView) !== phaseSignatureBefore;
+}
 
 export interface HostActions {
   setVoyageMode: (mode: VoyageMode) => void;
@@ -107,6 +149,7 @@ export interface GameSession {
   view: PlayerView | null;
   hostPubkey: string | null;
   connectionState: ConnectionState;
+  pendingRequest: PendingRequest | null;
   error: string | null;
   transportMode: TransportMode;
   savedSession: SavedSession | null;
@@ -200,11 +243,23 @@ function applyClientAction(
   }
 }
 
+interface InFlightClientAction {
+  actionId: string;
+  actionType: ClientAction['type'];
+  action: ClientAction;
+  startedAt: number;
+  phaseSignature: string;
+  retries: number;
+  retryTimers: Array<ReturnType<typeof setTimeout>>;
+  timeoutTimer: ReturnType<typeof setTimeout> | null;
+}
+
 export function useGameSession(): GameSession {
   const transportMode = useMemo(() => detectTransportMode(), []);
   const [view, setView] = useState<PlayerView | null>(null);
   const [hostPubkey, setHostPubkey] = useState<string | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected');
+  const [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedSession, setSavedSession] = useState<SavedSession | null>(() =>
     loadSession(transportMode)
@@ -218,6 +273,7 @@ export function useGameSession(): GameSession {
   const hostStateVersionRef = useRef<number>(1);
   const peerKeyToPlayerIdRef = useRef<Map<string, string>>(new Map());
   const playerIdToPeerKeyRef = useRef<Map<string, string>>(new Map());
+  const lastAckActionIdByPlayerRef = useRef<Map<string, string>>(new Map());
   const processedActionIdsRef = useRef<Set<string>>(new Set());
   const processedActionOrderRef = useRef<string[]>([]);
 
@@ -228,7 +284,25 @@ export function useGameSession(): GameSession {
   const clientJoinedRef = useRef<boolean>(false);
   const clientStateVersionRef = useRef<number>(0);
 
+  const viewRef = useRef<PlayerView | null>(null);
+  const connectionStateRef = useRef<ConnectionState>('disconnected');
+  const pendingActionRef = useRef<InFlightClientAction | null>(null);
+  const resyncSentAtRef = useRef<number | null>(null);
+
   const hiddenAtRef = useRef<number | null>(null);
+
+  viewRef.current = view;
+  connectionStateRef.current = connectionState;
+
+  const clearPendingAction = useCallback(() => {
+    const pending = pendingActionRef.current;
+    if (pending) {
+      for (const t of pending.retryTimers) clearTimeout(t);
+      if (pending.timeoutTimer) clearTimeout(pending.timeoutTimer);
+      pendingActionRef.current = null;
+    }
+    setPendingRequest((curr) => (curr?.kind === 'action' ? null : curr));
+  }, []);
 
   useEffect(() => {
     updateDiagnosticContext({
@@ -250,6 +324,9 @@ export function useGameSession(): GameSession {
     if (hadHost || hadClient) {
       logger.info('SESSION', 'Cleaning up active transports', { hadHost, hadClient });
     }
+    clearPendingAction();
+    setPendingRequest(null);
+    resyncSentAtRef.current = null;
     if (hostTransportRef.current) {
       hostTransportRef.current.destroy();
       hostTransportRef.current = null;
@@ -260,6 +337,7 @@ export function useGameSession(): GameSession {
     }
     peerKeyToPlayerIdRef.current.clear();
     playerIdToPeerKeyRef.current.clear();
+    lastAckActionIdByPlayerRef.current.clear();
     processedActionIdsRef.current.clear();
     processedActionOrderRef.current = [];
     hostStateRef.current = null;
@@ -271,7 +349,7 @@ export function useGameSession(): GameSession {
     clientStateVersionRef.current = 0;
     setHostPubkey(null);
     updateDiagnosticContext({ relaysSummary: null });
-  }, []);
+  }, [clearPendingAction]);
 
   useEffect(() => {
     return () => {
@@ -348,6 +426,7 @@ export function useGameSession(): GameSession {
         if (!activePlayerIds.has(playerId)) {
           playerIdToPeerKeyRef.current.delete(playerId);
           peerKeyToPlayerIdRef.current.delete(peerKey);
+          lastAckActionIdByPlayerRef.current.delete(playerId);
           transport.forgetPeer?.(peerKey);
         }
       }
@@ -365,10 +444,12 @@ export function useGameSession(): GameSession {
 
       for (const [playerId, peerKey] of peerEntries) {
         if (options?.skipPeerKey && peerKey === options.skipPeerKey) continue;
+        const ackActionId = lastAckActionIdByPlayerRef.current.get(playerId);
         transport.sendToPeer(peerKey, {
           type: 'STATE_SYNC',
           stateVersion,
           view: projectPlayerView(nextState, playerId),
+          ...(ackActionId ? { ackActionId } : {}),
         });
       }
 
@@ -378,27 +459,33 @@ export function useGameSession(): GameSession {
   );
 
   const mutateHostState = useCallback(
-    (updater: (current: HostGameState) => HostGameState, label = 'mutateHostState') => {
+    (updater: (current: HostGameState) => HostGameState, label = 'mutateHostState'): boolean => {
       const current = hostStateRef.current;
       if (!current) {
         logger.warn('SESSION', `Ignored ${label}: no hostStateRef`);
-        return;
+        return false;
       }
+      const startedAt = Date.now();
       try {
         const next = updater(current);
         if (next !== current) {
-          logger.info('ENGINE', `Host state updated (${label})`, {
+          broadcastStateFromHost(next);
+          const responseTimeMs = Math.max(0, Date.now() - startedAt);
+          logger.info('ENGINE', `Host state updated (${label}, ${responseTimeMs}ms)`, {
             phase: `${current.phase}->${next.phase}`,
             players: `${current.players.length}->${next.players.length}`,
             activePhase: next.activePhase ? `${next.activePhase.type}:${next.activePhase.step}` : null,
+            responseTimeMs,
           });
-          broadcastStateFromHost(next);
+          return true;
         } else {
           logger.debug('ENGINE', `Host state unchanged (${label})`);
+          return false;
         }
       } catch (err) {
         logger.error('ENGINE', `Host state mutation failed (${label})`, err);
         setError(err instanceof Error ? err.message : 'action_failed');
+        return false;
       }
     },
     [broadcastStateFromHost]
@@ -453,15 +540,19 @@ export function useGameSession(): GameSession {
       const transport: HostTransport =
         transportMode === 'local' ? new LocalHostTransport() : new NostrHostTransport();
       hostTransportRef.current = transport;
+      const hostStartAt = Date.now();
 
       transport.start(
         initialState.roomCode,
         {
           onReady: (readyRoomCode, pubkey) => {
-            logger.info('SESSION', 'Host transport ready & accepting joins', {
+            const responseTimeMs = Math.max(0, Date.now() - hostStartAt);
+            updateDiagnosticContext({ lastResponseTimeMs: responseTimeMs });
+            logger.info('SESSION', `Host transport ready & accepting joins (${responseTimeMs}ms)`, {
               roomCode: readyRoomCode,
               transportMode,
               hasHostPubkey: Boolean(pubkey),
+              responseTimeMs,
             });
             setHostPubkey(pubkey ?? null);
             setConnectionState('connected');
@@ -610,11 +701,23 @@ export function useGameSession(): GameSession {
                 });
                 return;
               }
+              if (msg.actionId) {
+                lastAckActionIdByPlayerRef.current.set(authenticatedPlayerId, msg.actionId);
+              }
               if (msg.actionId && processedActionIdsRef.current.has(msg.actionId)) {
-                logger.debug('SESSION', 'Ignored duplicate retransmitted ACTION', {
+                logger.debug('SESSION', 'Re-sending STATE_SYNC ACK for duplicate retransmitted ACTION', {
                   actionId: msg.actionId,
                   actionType: msg.action.type,
                 });
+                const currentState = hostStateRef.current;
+                if (currentState) {
+                  transport.sendToPeer(peerKey, {
+                    type: 'STATE_SYNC',
+                    stateVersion: hostStateVersionRef.current,
+                    view: projectPlayerView(currentState, authenticatedPlayerId),
+                    ackActionId: msg.actionId,
+                  });
+                }
                 return;
               }
               if (msg.actionId) {
@@ -625,10 +728,22 @@ export function useGameSession(): GameSession {
                   if (oldest) processedActionIdsRef.current.delete(oldest);
                 }
               }
-              mutateHostState(
+              const changed = mutateHostState(
                 (curr) => applyClientAction(curr, authenticatedPlayerId, msg.action),
                 `clientAction:${msg.action.type}`
               );
+              // Even when an action is a no-op (e.g. phase race), send an ACK STATE_SYNC so the client unblocks
+              if (!changed && msg.actionId) {
+                const currentState = hostStateRef.current;
+                if (currentState) {
+                  transport.sendToPeer(peerKey, {
+                    type: 'STATE_SYNC',
+                    stateVersion: hostStateVersionRef.current,
+                    view: projectPlayerView(currentState, authenticatedPlayerId),
+                    ackActionId: msg.actionId,
+                  });
+                }
+              }
             }
           },
           onPeerDisconnect: (peerKey) => {
@@ -727,6 +842,11 @@ export function useGameSession(): GameSession {
         transportMode === 'local' ? new LocalClientTransport() : new NostrClientTransport();
       clientTransportRef.current = transport;
 
+      const joinStartedAt = Date.now();
+      let joinSentAt: number | null = null;
+      let joinTimingLogged = false;
+      setPendingRequest({ kind: 'join', startedAt: joinStartedAt });
+
       transport.connect(
         cleanCode,
         {
@@ -736,12 +856,18 @@ export function useGameSession(): GameSession {
               playerId,
             });
             setConnectionState(state);
+            if (state === 'error' || state === 'disconnected') {
+              setPendingRequest((curr) => (curr?.kind === 'join' ? null : curr));
+            }
             if (state === 'connected') {
               if (!clientJoinedRef.current) {
-                logger.info('SESSION', 'Client connected — sending idempotent JOIN handshake', {
+                const connectMs = Math.max(0, Date.now() - joinStartedAt);
+                joinSentAt = Date.now();
+                logger.info('SESSION', `Client connected (${connectMs}ms) — sending idempotent JOIN handshake`, {
                   roomCode: cleanCode,
                   playerId,
                   name: cleanName,
+                  connectMs,
                 });
                 transport.send({
                   type: 'JOIN',
@@ -749,6 +875,7 @@ export function useGameSession(): GameSession {
                   name: cleanName,
                 });
               } else {
+                resyncSentAtRef.current = Date.now();
                 logger.info('SESSION', 'Client reconnected — sending RESYNC_REQ', {
                   roomCode: cleanCode,
                   playerId,
@@ -764,18 +891,33 @@ export function useGameSession(): GameSession {
           },
           onMessage: (msg) => {
             if (msg.type === 'JOIN_ACCEPTED') {
-              logger.info('SESSION', 'Client received JOIN_ACCEPTED!', {
-                playerId: msg.playerId,
-                roomCode: msg.view.roomCode,
-                stateVersion: msg.stateVersion,
-                phase: msg.view.phase,
-                playerCount: msg.view.players.length,
-              });
+              const now = Date.now();
+              const totalResponseTimeMs = Math.max(0, now - joinStartedAt);
+              const handshakeMs = joinSentAt ? Math.max(0, now - joinSentAt) : totalResponseTimeMs;
+              if (!joinTimingLogged) {
+                joinTimingLogged = true;
+                updateDiagnosticContext({ lastResponseTimeMs: handshakeMs });
+                const isSlow = totalResponseTimeMs >= SLOW_JOIN_RESPONSE_MS;
+                (isSlow ? logger.warn : logger.info)(
+                  'SESSION',
+                  `Join response received: JOIN_ACCEPTED (handshake: ${handshakeMs}ms, total: ${totalResponseTimeMs}ms)`,
+                  {
+                    playerId: msg.playerId,
+                    roomCode: msg.view.roomCode,
+                    stateVersion: msg.stateVersion,
+                    phase: msg.view.phase,
+                    playerCount: msg.view.players.length,
+                    handshakeMs,
+                    totalResponseTimeMs,
+                  }
+                );
+              }
               clientJoinedRef.current = true;
               clientStateVersionRef.current = Math.max(
                 clientStateVersionRef.current,
                 msg.stateVersion
               );
+              setPendingRequest((curr) => (curr?.kind === 'join' ? null : curr));
               setError(null);
               setView(msg.view);
             } else if (msg.type === 'STATE_SYNC') {
@@ -786,18 +928,80 @@ export function useGameSession(): GameSession {
                 });
                 return;
               }
+              const now = Date.now();
+              if (!clientJoinedRef.current && !joinTimingLogged) {
+                joinTimingLogged = true;
+                const totalResponseTimeMs = Math.max(0, now - joinStartedAt);
+                const handshakeMs = joinSentAt ? Math.max(0, now - joinSentAt) : totalResponseTimeMs;
+                updateDiagnosticContext({ lastResponseTimeMs: handshakeMs });
+                logger.info(
+                  'SESSION',
+                  `Join response received via STATE_SYNC (handshake: ${handshakeMs}ms, total: ${totalResponseTimeMs}ms)`,
+                  {
+                    roomCode: msg.view.roomCode,
+                    stateVersion: msg.stateVersion,
+                    handshakeMs,
+                    totalResponseTimeMs,
+                  }
+                );
+              }
               clientJoinedRef.current = true;
               clientStateVersionRef.current = msg.stateVersion;
+              setPendingRequest((curr) => (curr?.kind === 'join' ? null : curr));
+
+              if (resyncSentAtRef.current !== null) {
+                const resyncMs = Math.max(0, now - resyncSentAtRef.current);
+                resyncSentAtRef.current = null;
+                updateDiagnosticContext({ lastResponseTimeMs: resyncMs });
+                const isSlowResync = resyncMs >= SLOW_ACTION_RESPONSE_MS;
+                (isSlowResync ? logger.warn : logger.info)(
+                  'SESSION',
+                  `Resync response received (${resyncMs}ms)`,
+                  {
+                    stateVersion: msg.stateVersion,
+                    responseTimeMs: resyncMs,
+                  }
+                );
+              }
+
+              const pending = pendingActionRef.current;
+              if (pending) {
+                const matchedByAck = Boolean(msg.ackActionId && msg.ackActionId === pending.actionId);
+                const matchedByState =
+                  !matchedByAck &&
+                  isActionSatisfiedByView(pending.actionType, pending.phaseSignature, msg.view);
+                if (matchedByAck || matchedByState) {
+                  const responseTimeMs = Math.max(0, now - pending.startedAt);
+                  clearPendingAction();
+                  updateDiagnosticContext({ lastResponseTimeMs: responseTimeMs });
+                  const isSlow = responseTimeMs >= SLOW_ACTION_RESPONSE_MS;
+                  (isSlow ? logger.warn : logger.info)(
+                    'SESSION',
+                    `${isSlow ? 'Slow action response' : 'Action response received'}: ${pending.actionType} (${responseTimeMs}ms)`,
+                    {
+                      actionType: pending.actionType,
+                      actionId: pending.actionId,
+                      responseTimeMs,
+                      stateVersion: msg.stateVersion,
+                      matchedBy: matchedByAck ? 'ack' : 'state_change',
+                      retries: pending.retries,
+                    }
+                  );
+                }
+              }
+
               logger.debug('SESSION', 'Client received STATE_SYNC', {
                 roomCode: msg.view.roomCode,
                 stateVersion: msg.stateVersion,
                 phase: msg.view.phase,
                 activePhase: msg.view.activePhase?.type ?? null,
                 playerCount: msg.view.players.length,
+                ackActionId: msg.ackActionId ?? null,
               });
               setView(msg.view);
             } else if (msg.type === 'HOST_AWAKE') {
               if (!clientJoinedRef.current) {
+                joinSentAt = Date.now();
                 logger.info('SESSION', 'Observed HOST_AWAKE while waiting — resending JOIN');
                 transport.send({
                   type: 'JOIN',
@@ -805,6 +1009,7 @@ export function useGameSession(): GameSession {
                   name: cleanName,
                 });
               } else if (msg.stateVersion > clientStateVersionRef.current) {
+                resyncSentAtRef.current = Date.now();
                 logger.info('SESSION', 'Observed newer HOST_AWAKE — requesting RESYNC_REQ', {
                   hostVersion: msg.stateVersion,
                   localVersion: clientStateVersionRef.current,
@@ -827,7 +1032,11 @@ export function useGameSession(): GameSession {
               setView(null);
               setConnectionState('disconnected');
             } else if (msg.type === 'JOIN_REJECTED') {
-              logger.error('SESSION', 'Client received JOIN_REJECTED', { reason: msg.reason });
+              const totalResponseTimeMs = Math.max(0, Date.now() - joinStartedAt);
+              logger.error('SESSION', `Client received JOIN_REJECTED (${totalResponseTimeMs}ms)`, {
+                reason: msg.reason,
+                responseTimeMs: totalResponseTimeMs,
+              });
               setError(msg.reason);
               setConnectionState('error');
               cleanupTransports();
@@ -846,10 +1055,19 @@ export function useGameSession(): GameSession {
             }
           },
           onError: (err) => {
-            logger.error('SESSION', 'Client transport reported error', {
-              roomCode: cleanCode,
-              error: err,
-            });
+            const elapsedMs = !clientJoinedRef.current ? Math.max(0, Date.now() - joinStartedAt) : undefined;
+            logger.error(
+              'SESSION',
+              elapsedMs !== undefined
+                ? `Client transport reported error (${elapsedMs}ms)`
+                : 'Client transport reported error',
+              {
+                roomCode: cleanCode,
+                error: err,
+                ...(elapsedMs !== undefined ? { responseTimeMs: elapsedMs } : {}),
+              }
+            );
+            setPendingRequest((curr) => (curr?.kind === 'join' ? null : curr));
             setError(err);
           },
         },
@@ -864,7 +1082,7 @@ export function useGameSession(): GameSession {
         }
       );
     },
-    [cleanupTransports, transportMode]
+    [clearPendingAction, cleanupTransports, transportMode]
   );
 
   const resumeSavedSession = useCallback(() => {
@@ -940,16 +1158,104 @@ export function useGameSession(): GameSession {
         return;
       }
       // Otherwise send encrypted E2EE ACTION over Nostr relays to Host
-      if (clientTransportRef.current && clientPlayerIdRef.current) {
+      const transport = clientTransportRef.current;
+      const playerId = clientPlayerIdRef.current;
+      if (transport && playerId) {
+        // Guard against double clicks / conflicting actions while awaiting Host response
+        if (pendingActionRef.current) {
+          logger.debug('SESSION', 'Blocked duplicate playerAction while awaiting host response', {
+            requestedType: action.type,
+            pendingType: pendingActionRef.current.actionType,
+            pendingElapsedMs: Math.max(0, Date.now() - pendingActionRef.current.startedAt),
+          });
+          return;
+        }
+
         const actionId = generateActionId();
-        logger.debug('SESSION', 'Sending client ACTION over transport', {
-          playerId: clientPlayerIdRef.current,
+        const startedAt = Date.now();
+        const phaseSignature = getPhaseSignature(viewRef.current);
+
+        const inFlight: InFlightClientAction = {
           actionId,
           actionType: action.type,
+          action,
+          startedAt,
+          phaseSignature,
+          retries: 0,
+          retryTimers: [],
+          timeoutTimer: null,
+        };
+
+        for (const retryDelayMs of ACTION_RETRY_DELAYS_MS) {
+          const timer = setTimeout(() => {
+            const curr = pendingActionRef.current;
+            if (!curr || curr.actionId !== actionId || clientTransportRef.current !== transport) {
+              return;
+            }
+            curr.retries += 1;
+            const elapsedMs = Math.max(0, Date.now() - curr.startedAt);
+            logger.warn(
+              'SESSION',
+              `Action response delayed (${elapsedMs}ms) — retrying ${action.type}`,
+              {
+                actionType: action.type,
+                actionId,
+                elapsedMs,
+                retry: curr.retries,
+              }
+            );
+            transport.send({
+              type: 'ACTION',
+              playerId,
+              actionId,
+              action,
+            });
+          }, retryDelayMs);
+          inFlight.retryTimers.push(timer);
+        }
+
+        inFlight.timeoutTimer = setTimeout(() => {
+          const curr = pendingActionRef.current;
+          if (!curr || curr.actionId !== actionId) return;
+          const responseTimeMs = Math.max(0, Date.now() - curr.startedAt);
+          clearPendingAction();
+          logger.warn(
+            'SESSION',
+            `Action response timed out (${responseTimeMs}ms): ${action.type} — unblocking UI & requesting resync`,
+            {
+              actionType: action.type,
+              actionId,
+              responseTimeMs,
+              retries: curr.retries,
+            }
+          );
+          if (clientTransportRef.current === transport) {
+            resyncSentAtRef.current = Date.now();
+            transport.send({
+              type: 'RESYNC_REQ',
+              playerId,
+              lastStateVersion: clientStateVersionRef.current,
+            });
+          }
+        }, ACTION_TIMEOUT_MS);
+
+        pendingActionRef.current = inFlight;
+        setPendingRequest({
+          kind: 'action',
+          actionType: action.type,
+          actionId,
+          startedAt,
         });
-        clientTransportRef.current.send({
+
+        logger.info('SESSION', `Action sent: ${action.type} — awaiting host response`, {
+          playerId,
+          actionId,
+          actionType: action.type,
+          connectionState: connectionStateRef.current,
+        });
+        transport.send({
           type: 'ACTION',
-          playerId: clientPlayerIdRef.current,
+          playerId,
           actionId,
           action,
         });
@@ -959,7 +1265,7 @@ export function useGameSession(): GameSession {
         });
       }
     },
-    [mutateHostState]
+    [clearPendingAction, mutateHostState]
   );
 
   const hostActions: HostActions = useMemo(
@@ -974,6 +1280,7 @@ export function useGameSession(): GameSession {
           });
           playerIdToPeerKeyRef.current.delete(pid);
           peerKeyToPlayerIdRef.current.delete(peerKey);
+          lastAckActionIdByPlayerRef.current.delete(pid);
           hostTransportRef.current?.forgetPeer?.(peerKey);
           logger.info('SESSION', 'Removed peer mapping and sent KICKED on removePlayer', {
             playerId: pid,
@@ -1028,6 +1335,7 @@ export function useGameSession(): GameSession {
     view,
     hostPubkey,
     connectionState,
+    pendingRequest,
     error,
     transportMode,
     savedSession,
