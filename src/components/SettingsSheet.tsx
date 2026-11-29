@@ -1,6 +1,7 @@
 import React, { useId } from 'react';
 import type { ThemeMode } from '../hooks/useTheme';
 import { useI18n } from '../i18n/I18nContext';
+import { APP_VERSION_LABEL } from '../version';
 import { OverlayPortal } from './OverlayPortal';
 
 interface SettingsSheetProps {
@@ -157,6 +158,11 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           <span className="muted" aria-hidden="true">→</span>
         </div>
       </button>
+
+      <div className="settings-version-footer" data-testid="settings-app-version">
+        <span>{t('appVersionLabel')}</span>
+        <span className="app-version-mono">{APP_VERSION_LABEL}</span>
+      </div>
     </OverlayPortal>
   );
 };

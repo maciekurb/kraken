@@ -5,6 +5,7 @@ import { useI18n } from '../i18n/I18nContext';
 import type { ConnectionState, TransportMode } from '../net/protocol';
 import { loadLastPlayerName, type SavedSession } from '../net/sessionStore';
 import { CompassIcon, CultLeaderIcon, PirateIcon, SailorIcon } from '../components/icons/GameIcons';
+import { APP_VERSION_LABEL } from '../version';
 
 interface HomeScreenProps {
   connectionState: ConnectionState;
@@ -304,6 +305,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <CompassIcon size={22} />
         {t('openPlayerAid')}
       </button>
+
+      <footer
+        className="app-version-footer"
+        aria-label={`${t('appVersionLabel')} ${APP_VERSION_LABEL}`}
+        data-testid="home-app-version"
+      >
+        <span className="app-version-mono">{APP_VERSION_LABEL}</span>
+      </footer>
     </div>
   );
 };

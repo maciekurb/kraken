@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { APP_VERSION_LABEL } from '../version';
 import {
   clearLogs,
   formatLogLine,
@@ -30,6 +31,8 @@ describe('Diagnostic Logger', () => {
 
     const dump = formatLogsForExport();
     expect(dump).toContain('FEED THE KRAKEN COMPANION — DIAGNOSTIC LOG');
+    expect(dump).toContain(`Version:    ${APP_VERSION_LABEL}`);
+    expect(dump).toContain(`"appVersion":"${APP_VERSION_LABEL}"`);
     expect(dump).toContain('"roomCode":"AB12"');
     expect(dump).toContain('"relaysSummary":"4/5 ready"');
     expect(dump).toContain('Testing join attempt');

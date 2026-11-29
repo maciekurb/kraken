@@ -1083,6 +1083,32 @@ textarea {
   transform: translateX(20px);
 }
 
+.settings-version-footer {
+  margin-top: 0.75rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--parchment-deep);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.app-version-footer {
+  margin-top: 0.9rem;
+  padding: 0.25rem 0;
+  text-align: center;
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  opacity: 0.85;
+}
+
+.app-version-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  letter-spacing: 0.02em;
+}
+
 /* ============================================================================
    CREW LIST ROWS & ACTION GRID
    ============================================================================ */

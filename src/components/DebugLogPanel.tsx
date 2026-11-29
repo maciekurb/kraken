@@ -11,6 +11,7 @@ import {
   type LogLevel,
 } from '../debug/logger';
 import { useI18n } from '../i18n/I18nContext';
+import { APP_VERSION_LABEL } from '../version';
 import { OverlayPortal } from './OverlayPortal';
 
 interface DebugLogPanelProps {
@@ -120,6 +121,9 @@ export const DebugLogPanel: React.FC<DebugLogPanelProps> = ({ open, onClose }) =
 
         {/* Live connection & environment strip */}
         <div className="debug-ctx-grid">
+          <span style={{ gridColumn: '1 / -1' }} data-testid="debug-app-version">
+            <strong>{t('debugCtxVersion')}:</strong> {APP_VERSION_LABEL}
+          </span>
           <span>
             <strong>{t('debugCtxRole')}:</strong> {ctx.role ?? 'none'}
           </span>

@@ -1,3 +1,5 @@
+import { APP_COMMIT, APP_VERSION, APP_VERSION_LABEL } from '../version';
+
 export type LogLevel = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR';
 
 export type LogScope =
@@ -284,12 +286,20 @@ export function subscribeLogs(listener: LogListener): () => void {
 
 export function collectEnvironmentSnapshot(): Record<string, unknown> {
   if (typeof window === 'undefined') {
-    return { env: 'node' };
+    return {
+      env: 'node',
+      appVersion: APP_VERSION_LABEL,
+      version: APP_VERSION,
+      commit: APP_COMMIT,
+    };
   }
   const nav = navigator as Navigator & {
     connection?: { effectiveType?: string; type?: string; downlink?: number; rtt?: number };
   };
   return {
+    appVersion: APP_VERSION_LABEL,
+    version: APP_VERSION,
+    commit: APP_COMMIT,
     tabSessionId,
     origin: window.location.origin,
     protocol: window.location.protocol,
@@ -327,6 +337,7 @@ export function formatLogsForExport(filteredEntries?: readonly LogEntry[]): stri
   const env = collectEnvironmentSnapshot();
   const header = [
     '=== FEED THE KRAKEN COMPANION — DIAGNOSTIC LOG ===',
+    `Version:    ${APP_VERSION_LABEL}`,
     `ExportedAt: ${new Date().toISOString()}`,
     `TabSession: ${tabSessionId}`,
     `UptimeMs:   ${Date.now() - startTime}`,
@@ -433,6 +444,7 @@ export function initGlobalLogCapture(): void {
 
   // Expose convenient DevTools helper on window
   const api = {
+    version: APP_VERSION_LABEL,
     dump: () => {
       const text = formatLogsForExport();
       rawConsole.log(text);

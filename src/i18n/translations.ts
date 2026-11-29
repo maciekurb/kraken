@@ -226,6 +226,7 @@ export const translations = {
     debugLogsAutoScroll: 'Auto-przewijanie',
     debugLogsEmpty: 'Brak pasujących wpisów w logach.',
     debugLogsConsoleHint: 'Wszystkie logi trafiają też do konsoli DevTools (komenda: __FTK_LOGS__.copy()).',
+    debugCtxVersion: 'Wersja',
     debugCtxRole: 'Rola',
     debugCtxMode: 'Tryb',
     debugCtxState: 'Status',
@@ -292,6 +293,7 @@ export const translations = {
     wakeLockFailed: 'Zablokowane przez przeglądarkę lub tryb oszczędzania energii',
     diagnosticsTitle: 'Logi diagnostyczne',
     diagnosticsDesc: 'Sprawdź połączenie P2P lub skopiuj logi',
+    appVersionLabel: 'Wersja',
     closeLabel: 'Zamknij',
     // Confirmations
     confirmCancel: 'Anuluj',
@@ -554,6 +556,7 @@ export const translations = {
     debugLogsAutoScroll: 'Auto-scroll',
     debugLogsEmpty: 'No matching log entries.',
     debugLogsConsoleHint: 'All logs are also printed to DevTools console (run: __FTK_LOGS__.copy()).',
+    debugCtxVersion: 'Version',
     debugCtxRole: 'Role',
     debugCtxMode: 'Mode',
     debugCtxState: 'State',
@@ -620,6 +623,7 @@ export const translations = {
     wakeLockFailed: 'Blocked by browser or Low Power Mode',
     diagnosticsTitle: 'Diagnostic Logs',
     diagnosticsDesc: 'Inspect P2P status or export logs',
+    appVersionLabel: 'Version',
     closeLabel: 'Close',
     // Confirmations
     confirmCancel: 'Cancel',

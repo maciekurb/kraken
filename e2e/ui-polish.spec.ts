@@ -7,16 +7,20 @@ test('UI/UX polish: Settings sheet portal & scroll lock, Candlelight Dark Mode, 
 }) => {
   await page.goto('/?transport=local');
 
-  // 1. Verify zero horizontal overflow on 390px mobile screen
+  // 1. Verify zero horizontal overflow on 390px mobile screen and app version display
   const homeOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth
   );
   expect(homeOverflow).toBe(false);
+  const homeVersion = page.getByTestId('home-app-version');
+  await expect(homeVersion).toBeVisible();
+  await expect(homeVersion).toHaveText(/^v\d+\.\d+\.\d+ \((?:[0-9a-f]{7,}|dev)\)$/);
 
   // 2. Open Settings bottom sheet -> verify portaled directly to document.body + body scroll locked
   await page.getByTestId('open-settings-btn').click();
   const sheet = page.getByTestId('settings-sheet');
   await expect(sheet).toBeVisible();
+  await expect(page.getByTestId('settings-app-version')).toContainText(/^.*v\d+\.\d+\.\d+ \(.+\)$/);
 
   const portalCheck = await sheet.evaluate((el) => {
     const parentIsBody = el.parentElement === document.body;
@@ -49,6 +53,7 @@ test('UI/UX polish: Settings sheet portal & scroll lock, Candlelight Dark Mode, 
   await page.getByTestId('open-logs-btn').click();
   const logsModal = page.getByTestId('debug-log-modal');
   await expect(logsModal).toBeVisible();
+  await expect(page.getByTestId('debug-app-version')).toContainText(/v\d+\.\d+\.\d+ \((?:[0-9a-f]{7,}|dev)\)/);
   expect(await logsModal.evaluate((el) => el.parentElement === document.body)).toBe(true);
   await page.keyboard.press('Escape');
   await expect(logsModal).toHaveCount(0);
