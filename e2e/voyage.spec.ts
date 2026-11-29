@@ -200,7 +200,13 @@ test('full 6-player Feed the Kraken companion voyage (PL/EN, Pirate Reveal, Cabi
     await p.getByTestId('ritual-ack-btn').click();
   }
 
-  // 9. FEED THE KRAKEN on Cult Leader -> Immediate Cult Victory across all tabs!
+  // 9. Verify top-bar brand opens leave confirm during active game (cancel stays in game)
+  await hostPage.getByTestId('top-bar-brand-btn').click();
+  await expect(hostPage.getByTestId('confirm-leave-topbar')).toBeVisible();
+  await hostPage.getByTestId('confirm-leave-topbar-cancel').click();
+  await expect(hostPage.getByTestId('trigger-feed-kraken-btn')).toBeVisible();
+
+  // 10. FEED THE KRAKEN on Cult Leader -> Immediate Cult Victory across all tabs!
   const captainForKraken = names.find((n) => n !== cultLeaderName)!;
   await hostPage.getByTestId('captain-select').selectOption({ label: captainForKraken });
   await hostPage.getByTestId('trigger-feed-kraken-btn').click();
@@ -213,4 +219,10 @@ test('full 6-player Feed the Kraken companion voyage (PL/EN, Pirate Reveal, Cabi
   await hostPage.getByTestId('lang-pl-btn').click();
   await expect(hostPage.getByTestId('winner-headline')).toHaveText('Zwycięstwo Kultu!');
   await snap(hostPage, '10-game-over-pl.png');
+
+  // On Game Over, tapping the top-bar ship icon leaves directly to Home without confirmation
+  await pages[cultLeaderIdx].getByTestId('top-bar-brand-btn').click();
+  await expect(pages[cultLeaderIdx].getByTestId('confirm-leave-topbar')).toHaveCount(0);
+  await expect(pages[cultLeaderIdx].getByTestId('player-name-input')).toBeVisible();
+  await expect(pages[cultLeaderIdx].getByTestId('open-offline-aid-btn')).toBeVisible();
 });

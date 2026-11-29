@@ -6,6 +6,9 @@ export const translations = {
     appSubtitle: 'Towarzysz pokładowy',
     tagline: 'Ukryte tożsamości i rytuały kultu — bez zamykania oczu!',
     langLabel: 'Język',
+    brandScrollTopLabel: 'Feed the Kraken — przewiń na górę strony',
+    brandBackHomeLabel: 'Feed the Kraken — wróć na stronę główną',
+    brandLeaveRoomLabel: 'Opuść pokój i wróć na stronę główną',
     // Home
     hostGame: 'Załóż rejs (Host)',
     joinGame: 'Dołącz do załogi',
@@ -413,6 +416,9 @@ export const translations = {
     appSubtitle: 'Tabletop Companion',
     tagline: 'Hidden identities & cult rituals — no eyes closed!',
     langLabel: 'Language',
+    brandScrollTopLabel: 'Feed the Kraken — scroll to top',
+    brandBackHomeLabel: 'Feed the Kraken — return to home',
+    brandLeaveRoomLabel: 'Leave room and return to home',
     // Home
     hostGame: 'Host Voyage',
     joinGame: 'Join Crew',

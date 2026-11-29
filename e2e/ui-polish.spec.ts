@@ -487,3 +487,53 @@ test('First-visit PWA install tip: badge, arrows, guide sheet portal, dismissal 
   await expect(standalonePage.getByTestId('home-pwa-install-badge')).toHaveCount(0);
   await standaloneContext.close();
 });
+
+test('Top-bar Instabil brand button: scroll to top on Home, return from Player Aid, and icon-only leave confirm in Lobby', async ({
+  page,
+}) => {
+  await page.goto('/?transport=local');
+
+  const brandBtn = page.getByTestId('top-bar-brand-btn');
+  await expect(brandBtn).toBeVisible();
+  await expect(brandBtn).toContainText('Feed the Kraken');
+
+  // 1. On Home, tapping brand scrolls back to top cleanly with zero horizontal overflow
+  await page.evaluate(() => window.scrollTo(0, 260));
+  await brandBtn.click();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThanOrEqual(5);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+  ).toBe(false);
+
+  // 2. On Standalone Player Aid, tapping brand returns immediately to Home
+  await page.getByTestId('open-offline-aid-btn').click();
+  await expect(page.getByTestId('aid-back-home-btn')).toBeVisible();
+  await brandBtn.click();
+  await expect(page.getByTestId('create-room-btn')).toBeVisible();
+
+  // 3. In Lobby, only the ship medallion icon is the button; connection pill is separate & non-clickable
+  await page.getByTestId('player-name-input').fill('Kapitan');
+  await page.getByTestId('create-room-btn').click();
+  await expect(page.getByTestId('lobby-room-code')).toBeVisible();
+
+  const connPill = page.getByTestId('connection-pill');
+  await expect(connPill).toBeVisible();
+  const pillInsideBrandBtn = await brandBtn.evaluate((btn) =>
+    Boolean(btn.querySelector('[data-testid="connection-pill"]'))
+  );
+  expect(pillInsideBrandBtn).toBe(false);
+
+  // Clicking connection pill should NOT trigger leave confirmation
+  await connPill.click();
+  await expect(page.getByTestId('confirm-leave-topbar')).toHaveCount(0);
+
+  // Clicking the ship icon opens leave confirmation -> cancel stays, confirm leaves
+  await brandBtn.click();
+  await expect(page.getByTestId('confirm-leave-topbar')).toBeVisible();
+  await page.getByTestId('confirm-leave-topbar-cancel').click();
+  await expect(page.getByTestId('lobby-room-code')).toBeVisible();
+
+  await brandBtn.click();
+  await page.getByTestId('confirm-leave-topbar-confirm').click();
+  await expect(page.getByTestId('create-room-btn')).toBeVisible();
+});

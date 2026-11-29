@@ -1,24 +1,133 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <radialGradient id="bg" cx="50%" cy="45%" r="55%">
-      <stop offset="0%" stop-color="#6E2228"/>
-      <stop offset="100%" stop-color="#2A1113"/>
+    <radialGradient id="woodBg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#351E13"/>
+      <stop offset="55%" stop-color="#22130B"/>
+      <stop offset="100%" stop-color="#120905"/>
     </radialGradient>
-    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#F1D58A"/>
-      <stop offset="50%" stop-color="#C99B3B"/>
-      <stop offset="100%" stop-color="#8A641A"/>
+    <linearGradient id="brass" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F6DC93"/>
+      <stop offset="45%" stop-color="#C99B3B"/>
+      <stop offset="100%" stop-color="#7D5916"/>
     </linearGradient>
+    <radialGradient id="oceanSky" cx="48%" cy="40%" r="62%">
+      <stop offset="0%" stop-color="#357F92"/>
+      <stop offset="52%" stop-color="#1A485A"/>
+      <stop offset="100%" stop-color="#0D2733"/>
+    </radialGradient>
+    <linearGradient id="sailLight" x1="15%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#FFF7E3"/>
+      <stop offset="60%" stop-color="#EFE0B9"/>
+      <stop offset="100%" stop-color="#D1B27A"/>
+    </linearGradient>
+    <linearGradient id="sailShadow" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F0DFB8"/>
+      <stop offset="100%" stop-color="#BD9B62"/>
+    </linearGradient>
+    <linearGradient id="hullWood" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#A86836"/>
+      <stop offset="48%" stop-color="#7B451F"/>
+      <stop offset="100%" stop-color="#4A2610"/>
+    </linearGradient>
+    <linearGradient id="waveMid" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#49B4C2"/>
+      <stop offset="100%" stop-color="#1E6C7D"/>
+    </linearGradient>
+    <linearGradient id="waveFront" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#78DCE4"/>
+      <stop offset="45%" stop-color="#389FAD"/>
+      <stop offset="100%" stop-color="#175766"/>
+    </linearGradient>
+    <clipPath id="medallionClip">
+      <circle cx="256" cy="256" r="184"/>
+    </clipPath>
   </defs>
-  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
-  <circle cx="256" cy="256" r="206" fill="none" stroke="url(#gold)" stroke-width="14" stroke-dasharray="18 10"/>
-  <circle cx="256" cy="256" r="184" fill="#183A44" stroke="url(#gold)" stroke-width="8"/>
-  <!-- Stylized Kraken Emblem -->
-  <g fill="url(#gold)" stroke="#23140D" stroke-width="4" stroke-linejoin="round">
-    <path d="M256 108c-46 0-76 34-76 80 0 32 16 58 34 72-18 18-62 34-78 68-12 24 6 44 26 32 16-10 24-30 46-42-10 28-18 64 4 82 18 14 34-6 34-28 0-18 4-36 10-48 6 12 10 30 10 48 0 22 16 42 34 28 22-18 14-54 4-82 22 12 30 32 46 42 20 12 38-8 26-32-16-34-60-50-78-68 18-14 34-40 34-72 0-46-30-80-76-80z"/>
-    <circle cx="228" cy="192" r="14" fill="#1D120D"/>
-    <circle cx="284" cy="192" r="14" fill="#1D120D"/>
-    <circle cx="232" cy="188" r="5" fill="#F6E6B4"/>
-    <circle cx="288" cy="188" r="5" fill="#F6E6B4"/>
+
+  <!-- Deep Maritime Wood Frame -->
+  <rect width="512" height="512" rx="96" fill="url(#woodBg)"/>
+
+  <!-- Outer Brass Rope Ring -->
+  <circle cx="256" cy="256" r="210" fill="none" stroke="url(#brass)" stroke-width="11" stroke-dasharray="17 11" opacity="0.9"/>
+
+  <!-- Ocean Medallion Base -->
+  <circle cx="256" cy="256" r="190" fill="url(#oceanSky)" stroke="url(#brass)" stroke-width="13"/>
+
+  <!-- Ship & Waves clipped cleanly inside medallion -->
+  <g clip-path="url(#medallionClip)">
+    <!-- Bowsprit & Masts -->
+    <g stroke="#241208" stroke-linecap="round" stroke-linejoin="round">
+      <!-- Bowsprit -->
+      <path d="M168 304 L104 250" stroke="#7A4620" stroke-width="11"/>
+      <path d="M168 304 L104 250" stroke="#241208" stroke-width="3" fill="none"/>
+      <!-- Fore mast -->
+      <line x1="196" y1="316" x2="193" y2="152" stroke="#5A3015" stroke-width="10"/>
+      <!-- Main mast -->
+      <line x1="258" y1="316" x2="254" y2="108" stroke="#6B3A19" stroke-width="12"/>
+      <!-- Mizzen mast -->
+      <line x1="322" y1="302" x2="318" y2="168" stroke="#5A3015" stroke-width="9"/>
+      <!-- Subtle rigging stays -->
+      <path d="M108 253 L193 156 L254 114 L318 172 L364 276" fill="none" stroke="#DFC896" stroke-width="2.6" opacity="0.55"/>
+    </g>
+
+    <!-- Crimson Masthead Pennant -->
+    <path d="M254 110 C274 103 298 110 318 103 L305 117 L320 129 C298 131 274 125 254 129 Z" fill="#A6222B" stroke="#2B0A0D" stroke-width="4.5" stroke-linejoin="round"/>
+    <path d="M258 116 C276 113 292 116 304 114" fill="none" stroke="#E06D75" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+
+    <!-- Aft Mizzen Sail -->
+    <path d="M300 186 C320 181 342 186 356 198 C346 226 346 254 354 278 C334 272 316 271 298 276 C291 248 291 218 300 186 Z" fill="url(#sailShadow)" stroke="#28150B" stroke-width="5.5" stroke-linejoin="round"/>
+    <line x1="294" y1="186" x2="358" y2="196" stroke="#4D2912" stroke-width="7" stroke-linecap="round"/>
+
+    <!-- Fore Jib Sail -->
+    <path d="M192 162 C160 192 134 222 114 252 C142 252 166 259 190 270 C183 234 185 198 192 162 Z" fill="url(#sailShadow)" stroke="#28150B" stroke-width="5.5" stroke-linejoin="round"/>
+
+    <!-- Fore Square Sail -->
+    <path d="M168 182 C188 176 212 176 228 182 C218 216 218 250 228 282 C206 276 182 276 160 282 C152 248 156 214 168 182 Z" fill="url(#sailLight)" stroke="#28150B" stroke-width="5.5" stroke-linejoin="round"/>
+    <line x1="164" y1="181" x2="232" y2="181" stroke="#4D2912" stroke-width="7.5" stroke-linecap="round"/>
+
+    <!-- Main Topsail -->
+    <path d="M222 136 C244 130 270 130 290 137 C280 160 280 182 288 202 C266 196 242 196 218 202 C211 180 214 158 222 136 Z" fill="url(#sailLight)" stroke="#28150B" stroke-width="5.5" stroke-linejoin="round"/>
+    <line x1="218" y1="135" x2="294" y2="136" stroke="#4D2912" stroke-width="7.5" stroke-linecap="round"/>
+
+    <!-- Main Grand Sail (Centerpiece) -->
+    <path d="M212 208 C242 199 278 199 306 208 C294 244 295 278 308 308 C276 299 240 299 206 308 C197 276 200 242 212 208 Z" fill="url(#sailLight)" stroke="#28150B" stroke-width="6" stroke-linejoin="round"/>
+    <!-- Subtle sail billow highlight & seam -->
+    <path d="M224 218 C218 246 218 272 224 294" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" opacity="0.5"/>
+    <path d="M254 206 C248 242 249 272 256 298" fill="none" stroke="#B79459" stroke-width="3" stroke-linecap="round" opacity="0.45"/>
+    <line x1="206" y1="207" x2="312" y2="207" stroke="#4D2912" stroke-width="8.5" stroke-linecap="round"/>
+
+    <!-- Instabil Galleon Hull -->
+    <path d="M138 298 C166 308 214 316 274 310 C306 306 332 292 362 270 L380 278 C374 318 362 350 338 370 L176 372 C154 350 142 324 138 298 Z" fill="url(#hullWood)" stroke="#221006" stroke-width="6.5" stroke-linejoin="round"/>
+    <!-- Brass/gold gunwale trim -->
+    <path d="M145 304 C174 314 218 320 276 314 C308 310 336 296 368 276" fill="none" stroke="#DFB15B" stroke-width="5.5" stroke-linecap="round"/>
+    <!-- Lower hull planking stripe -->
+    <path d="M158 332 C198 340 250 342 308 333 C332 329 350 321 366 310" fill="none" stroke="#361A0A" stroke-width="4.5" stroke-linecap="round" opacity="0.8"/>
+    <!-- Stern Castle Golden Portholes -->
+    <g fill="#F8DB84" stroke="#281308" stroke-width="3.5">
+      <circle cx="312" cy="322" r="7.5"/>
+      <circle cx="334" cy="315" r="7.5"/>
+      <circle cx="354" cy="306" r="7"/>
+    </g>
+    <!-- Midship cabin portholes -->
+    <g fill="#E8C268" stroke="#281308" stroke-width="3">
+      <circle cx="210" cy="328" r="5.5"/>
+      <circle cx="238" cy="330" r="5.5"/>
+      <circle cx="266" cy="328" r="5.5"/>
+    </g>
+
+    <!-- Back Swell Wave -->
+    <path d="M58 352 C92 332 132 334 162 350 C196 368 228 336 266 348 C302 359 334 330 374 344 C406 355 432 344 454 338 L454 454 L58 454 Z" fill="url(#waveMid)" stroke="#113C47" stroke-width="4"/>
+
+    <!-- Foreground Curling Seafoam Waves (inspired by Instabil standee base) -->
+    <path d="M58 378 C84 354 120 348 144 364 C132 362 124 370 132 378 C154 392 192 354 226 366 C214 368 210 376 220 383 C248 396 286 352 324 364 C312 366 308 375 318 382 C348 394 384 358 424 368 L454 378 L454 458 L58 458 Z" fill="url(#waveFront)" stroke="#124450" stroke-width="5" stroke-linejoin="round"/>
+
+    <!-- Crisp Seafoam Crest Highlights -->
+    <path d="M98 360 C116 352 134 354 146 363" fill="none" stroke="#E4FAFC" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M180 368 C198 358 214 359 228 366" fill="none" stroke="#E4FAFC" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M274 368 C294 356 312 356 326 364" fill="none" stroke="#E4FAFC" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M366 372 C384 362 404 362 418 368" fill="none" stroke="#E4FAFC" stroke-width="5" stroke-linecap="round"/>
+    <path d="M150 402 C188 390 226 412 266 400 C306 388 340 410 378 398" fill="none" stroke="#9EE8EE" stroke-width="4" stroke-linecap="round" opacity="0.65"/>
   </g>
+
+  <!-- Inner Subtle Brass Rim Highlight -->
+  <circle cx="256" cy="256" r="184" fill="none" stroke="#FCE7A9" stroke-width="2.5" opacity="0.45"/>
 </svg>

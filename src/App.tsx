@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { ConfirmDialog } from './components/ConfirmDialog';
 import { DebugLogPanel, useLogEntries } from './components/DebugLogPanel';
-import { CompassIcon } from './components/icons/GameIcons';
+import { InstabilShipIcon } from './components/icons/GameIcons';
 import { PlayerAid } from './components/PlayerAid';
 import { PwaInstallGuideSheet, PwaInstallToast } from './components/PwaInstallTip';
 import { SettingsSheet } from './components/SettingsSheet';
@@ -35,6 +36,7 @@ export const App: React.FC = () => {
   const [standaloneAid, setStandaloneAid] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
+  const [topBarLeaveConfirmOpen, setTopBarLeaveConfirmOpen] = useState(false);
   const logEntries = useLogEntries();
 
   const errorCount = useMemo(
@@ -105,24 +107,77 @@ export const App: React.FC = () => {
   const hasBottomInstallToast =
     showInstallToast && pwaInstall.env.arrowDirection === 'down-center';
 
+  useEffect(() => {
+    if (!session.view) {
+      setTopBarLeaveConfirmOpen(false);
+    }
+  }, [session.view]);
+
+  const handleBrandClick = () => {
+    if (!session.view) {
+      if (standaloneAid) {
+        logger.debug('UI', 'Top-bar brand clicked -> return home from standalone aid');
+        setStandaloneAid(false);
+        return;
+      }
+      logger.debug('UI', 'Top-bar brand clicked on home -> scroll to top');
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
+      return;
+    }
+
+    if (session.view.phase === 'ended') {
+      logger.info('UI', 'Top-bar brand clicked on game over -> leave room');
+      session.leaveRoom();
+      return;
+    }
+
+    logger.debug('UI', 'Top-bar brand clicked in active session -> open leave confirmation');
+    setTopBarLeaveConfirmOpen(true);
+  };
+
   return (
     <div className="app-shell">
       {/* Slim Maritime Wood Top Bar */}
       <header className="top-bar">
         <div className="top-bar-brand">
-          <CompassIcon size={28} />
           {session.view ? (
-            <span
-              className="conn-pill"
-              title={connLabel}
-              aria-label={`${session.view.roomCode} — ${connLabel}`}
-              data-testid="connection-pill"
-            >
-              <span className={`conn-dot ${session.connectionState}`} />
-              <span>{session.view.roomCode}</span>
-            </span>
+            <>
+              <button
+                type="button"
+                className="top-bar-brand-btn icon-only"
+                onClick={handleBrandClick}
+                aria-label={t('brandLeaveRoomLabel')}
+                title={t('brandLeaveRoomLabel')}
+                data-testid="top-bar-brand-btn"
+              >
+                <InstabilShipIcon size={32} />
+              </button>
+              <span
+                className="conn-pill"
+                title={connLabel}
+                aria-label={`${session.view.roomCode} — ${connLabel}`}
+                data-testid="connection-pill"
+              >
+                <span className={`conn-dot ${session.connectionState}`} />
+                <span>{session.view.roomCode}</span>
+              </span>
+            </>
           ) : (
-            <span className="top-bar-title">{t('appTitle')}</span>
+            <button
+              type="button"
+              className="top-bar-brand-btn"
+              onClick={handleBrandClick}
+              aria-label={standaloneAid ? t('brandBackHomeLabel') : t('brandScrollTopLabel')}
+              title={standaloneAid ? t('brandBackHomeLabel') : t('appTitle')}
+              data-testid="top-bar-brand-btn"
+            >
+              <InstabilShipIcon size={32} />
+              <span className="top-bar-title">{t('appTitle')}</span>
+            </button>
           )}
         </div>
 
@@ -302,6 +357,19 @@ export const App: React.FC = () => {
       />
 
       <DebugLogPanel open={logsOpen} onClose={() => setLogsOpen(false)} />
+
+      <ConfirmDialog
+        open={topBarLeaveConfirmOpen && Boolean(session.view)}
+        title={t('confirmLeaveTitle')}
+        description={session.view?.me.isHost ? t('confirmLeaveHostDesc') : t('confirmLeaveDesc')}
+        confirmLabel={t('confirmLeaveBtn')}
+        onConfirm={() => {
+          setTopBarLeaveConfirmOpen(false);
+          session.leaveRoom();
+        }}
+        onCancel={() => setTopBarLeaveConfirmOpen(false)}
+        testId="confirm-leave-topbar"
+      />
     </div>
   );
 };

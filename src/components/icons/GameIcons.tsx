@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import type { Faction, PublicFactionGroup, RitualType } from '../../engine/types';
 
 interface IconProps {
@@ -277,6 +277,172 @@ export const CompassIcon: React.FC<IconProps> = ({ size = 28 }) => (
     <circle cx="24" cy="24" r="3" fill="#FFF4D1" />
   </svg>
 );
+
+/** "Instabil" Ship Medallion: Brass-rimmed ocean disc with 3/4 galleon & curling seafoam waves */
+export const InstabilShipIcon: React.FC<IconProps> = ({ size = 32, className }) => {
+  const uid = useId();
+  const brassId = `${uid}-brass`;
+  const skyId = `${uid}-sky`;
+  const sailLightId = `${uid}-sail-l`;
+  const sailShadowId = `${uid}-sail-s`;
+  const hullId = `${uid}-hull`;
+  const waveMidId = `${uid}-wave-m`;
+  const waveFrontId = `${uid}-wave-f`;
+  const clipId = `${uid}-clip`;
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="56 56 400 400"
+      className={className}
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={brassId} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#F6DC93" />
+          <stop offset="45%" stopColor="#C99B3B" />
+          <stop offset="100%" stopColor="#7D5916" />
+        </linearGradient>
+        <radialGradient id={skyId} cx="48%" cy="40%" r="62%">
+          <stop offset="0%" stopColor="#357F92" />
+          <stop offset="52%" stopColor="#1A485A" />
+          <stop offset="100%" stopColor="#0D2733" />
+        </radialGradient>
+        <linearGradient id={sailLightId} x1="15%" y1="0%" x2="90%" y2="100%">
+          <stop offset="0%" stopColor="#FFF7E3" />
+          <stop offset="60%" stopColor="#EFE0B9" />
+          <stop offset="100%" stopColor="#D1B27A" />
+        </linearGradient>
+        <linearGradient id={sailShadowId} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#F0DFB8" />
+          <stop offset="100%" stopColor="#BD9B62" />
+        </linearGradient>
+        <linearGradient id={hullId} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#A86836" />
+          <stop offset="48%" stopColor="#7B451F" />
+          <stop offset="100%" stopColor="#4A2610" />
+        </linearGradient>
+        <linearGradient id={waveMidId} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#49B4C2" />
+          <stop offset="100%" stopColor="#1E6C7D" />
+        </linearGradient>
+        <linearGradient id={waveFrontId} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#78DCE4" />
+          <stop offset="45%" stopColor="#389FAD" />
+          <stop offset="100%" stopColor="#175766" />
+        </linearGradient>
+        <clipPath id={clipId}>
+          <circle cx="256" cy="256" r="181" />
+        </clipPath>
+      </defs>
+
+      <circle cx="256" cy="256" r="188" fill={`url(#${skyId})`} stroke={`url(#${brassId})`} strokeWidth="16" />
+
+      <g clipPath={`url(#${clipId})`}>
+        <g stroke="#241208" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M168 304 L104 250" stroke="#7A4620" strokeWidth="12" />
+          <line x1="196" y1="316" x2="193" y2="152" stroke="#5A3015" strokeWidth="11" />
+          <line x1="258" y1="316" x2="254" y2="108" stroke="#6B3A19" strokeWidth="13" />
+          <line x1="322" y1="302" x2="318" y2="168" stroke="#5A3015" strokeWidth="10" />
+          <path d="M108 253 L193 156 L254 114 L318 172 L364 276" fill="none" stroke="#DFC896" strokeWidth="3.5" opacity="0.55" />
+        </g>
+
+        <path
+          d="M254 110 C274 103 298 110 318 103 L305 117 L320 129 C298 131 274 125 254 129 Z"
+          fill="#A6222B"
+          stroke="#2B0A0D"
+          strokeWidth="5.5"
+          strokeLinejoin="round"
+        />
+
+        <path
+          d="M300 186 C320 181 342 186 356 198 C346 226 346 254 354 278 C334 272 316 271 298 276 C291 248 291 218 300 186 Z"
+          fill={`url(#${sailShadowId})`}
+          stroke="#28150B"
+          strokeWidth="6.5"
+          strokeLinejoin="round"
+        />
+        <line x1="294" y1="186" x2="358" y2="196" stroke="#4D2912" strokeWidth="8" strokeLinecap="round" />
+
+        <path
+          d="M192 162 C160 192 134 222 114 252 C142 252 166 259 190 270 C183 234 185 198 192 162 Z"
+          fill={`url(#${sailShadowId})`}
+          stroke="#28150B"
+          strokeWidth="6.5"
+          strokeLinejoin="round"
+        />
+
+        <path
+          d="M168 182 C188 176 212 176 228 182 C218 216 218 250 228 282 C206 276 182 276 160 282 C152 248 156 214 168 182 Z"
+          fill={`url(#${sailLightId})`}
+          stroke="#28150B"
+          strokeWidth="6.5"
+          strokeLinejoin="round"
+        />
+        <line x1="164" y1="181" x2="232" y2="181" stroke="#4D2912" strokeWidth="8.5" strokeLinecap="round" />
+
+        <path
+          d="M222 136 C244 130 270 130 290 137 C280 160 280 182 288 202 C266 196 242 196 218 202 C211 180 214 158 222 136 Z"
+          fill={`url(#${sailLightId})`}
+          stroke="#28150B"
+          strokeWidth="6.5"
+          strokeLinejoin="round"
+        />
+        <line x1="218" y1="135" x2="294" y2="136" stroke="#4D2912" strokeWidth="8.5" strokeLinecap="round" />
+
+        <path
+          d="M212 208 C242 199 278 199 306 208 C294 244 295 278 308 308 C276 299 240 299 206 308 C197 276 200 242 212 208 Z"
+          fill={`url(#${sailLightId})`}
+          stroke="#28150B"
+          strokeWidth="7"
+          strokeLinejoin="round"
+        />
+        <line x1="206" y1="207" x2="312" y2="207" stroke="#4D2912" strokeWidth="9.5" strokeLinecap="round" />
+
+        <path
+          d="M138 298 C166 308 214 316 274 310 C306 306 332 292 362 270 L380 278 C374 318 362 350 338 370 L176 372 C154 350 142 324 138 298 Z"
+          fill={`url(#${hullId})`}
+          stroke="#221006"
+          strokeWidth="7.5"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M145 304 C174 314 218 320 276 314 C308 310 336 296 368 276"
+          fill="none"
+          stroke="#DFB15B"
+          strokeWidth="6.5"
+          strokeLinecap="round"
+        />
+        <g fill="#F8DB84" stroke="#281308" strokeWidth="4">
+          <circle cx="312" cy="322" r="8" />
+          <circle cx="334" cy="315" r="8" />
+          <circle cx="354" cy="306" r="7.5" />
+        </g>
+
+        <path
+          d="M58 352 C92 332 132 334 162 350 C196 368 228 336 266 348 C302 359 334 330 374 344 C406 355 432 344 454 338 L454 454 L58 454 Z"
+          fill={`url(#${waveMidId})`}
+          stroke="#113C47"
+          strokeWidth="5"
+        />
+        <path
+          d="M58 378 C84 354 120 348 144 364 C132 362 124 370 132 378 C154 392 192 354 226 366 C214 368 210 376 220 383 C248 396 286 352 324 364 C312 366 308 375 318 382 C348 394 384 358 424 368 L454 378 L454 458 L58 458 Z"
+          fill={`url(#${waveFrontId})`}
+          stroke="#124450"
+          strokeWidth="6"
+          strokeLinejoin="round"
+        />
+        <path d="M98 360 C116 352 134 354 146 363" fill="none" stroke="#E4FAFC" strokeWidth="7" strokeLinecap="round" />
+        <path d="M180 368 C198 358 214 359 228 366" fill="none" stroke="#E4FAFC" strokeWidth="7" strokeLinecap="round" />
+        <path d="M274 368 C294 356 312 356 326 364" fill="none" stroke="#E4FAFC" strokeWidth="7" strokeLinecap="round" />
+        <path d="M366 372 C384 362 404 362 418 368" fill="none" stroke="#E4FAFC" strokeWidth="6.5" strokeLinecap="round" />
+      </g>
+
+      <circle cx="256" cy="256" r="181" fill="none" stroke="#FCE7A9" strokeWidth="3" opacity="0.45" />
+    </svg>
+  );
+};
 
 export const WaxSealIcon: React.FC<IconProps> = ({ size = 46 }) => (
   <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
